@@ -15,7 +15,6 @@ export default function RegisterPage() {
     name: "",
     email: "",
     password: "",
-    role: "STUDENT" as "STUDENT" | "TEACHER",
   });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -81,20 +80,10 @@ export default function RegisterPage() {
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
               />
             </div>
-            <div>
-              <Label htmlFor="role">I am a</Label>
-              <select
-                id="role"
-                className="flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-600 dark:bg-slate-900"
-                value={form.role}
-                onChange={(e) =>
-                  setForm({ ...form, role: e.target.value as "STUDENT" | "TEACHER" })
-                }
-              >
-                <option value="STUDENT">Student</option>
-                <option value="TEACHER">Teacher</option>
-              </select>
-            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              New accounts start as student accounts. Teachers: ask your Qlass
+              administrator to upgrade your account to teacher access.
+            </p>
             {error && (
               <p className="text-sm text-amber-700" role="alert">
                 {typeof error === "string" ? error : "Check your input"}

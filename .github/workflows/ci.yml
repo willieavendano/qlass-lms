@@ -5,28 +5,42 @@ on:
   push:
     branches:
       - main
+  schedule:
+    # Nightly synthetic run against main using the same CI pipeline.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      apply_migrations:
+        description: Apply reviewed migrations to production after verification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   validate:
     name: Validate
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: qlass
           POSTGRES_PASSWORD: qlass
-          POSTGRES_DB: qlass
+          POSTGRES_DB: qlass_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U qlass"
+          --health-cmd "pg_isready -U qlass -d qlass_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://qlass:qlass@localhost:5432/qlass?schema=public
-      DIRECT_URL: postgresql://qlass:qlass@localhost:5432/qlass?schema=public
+      DATABASE_URL: postgresql://qlass:qlass@localhost:5432/qlass_test?schema=public
+      DIRECT_URL: postgresql://qlass:qlass@localhost:5432/qlass_test?schema=public
+      SHADOW_DATABASE_URL: postgresql://qlass:qlass@localhost:5432/qlass_shadow?schema=public
       NEXTAUTH_URL: http://localhost:3000
       NEXTAUTH_SECRET: ci-only-secret
       ENCRYPTION_KEY: 0000000000000000000000000000000000000000000=
@@ -34,18 +48,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify pinned repo Prisma v6 CLI
+        run: |
+          node -e "const v=require('prisma/package.json').version; if(!/^6\./.test(v)){console.error('Expected repo Prisma v6, got '+v);process.exit(1)}; console.log('Prisma '+v)"
+
       - name: Prisma validate
         run: npm run prisma:validate
+
+      - name: Lint
+        run: npm run lint
 
       - name: Typecheck
         run: npm run typecheck
@@ -53,5 +76,53 @@ jobs:
       - name: Tests
         run: npm test
 
+      - name: Prisma migrate deploy (fresh PostgreSQL)
+        run: npm run db:migrate:deploy
+
+      - name: Rehearse upgrade of private and returned grades
+        run: PGPASSWORD=qlass psql -X -q -h localhost -U qlass -d qlass_test -v ON_ERROR_STOP=1 -f tests/workbench-upgrade.sql
+
+      - name: Create Prisma shadow database
+        run: PGPASSWORD=qlass psql -h localhost -U qlass -d qlass_test -v ON_ERROR_STOP=1 -c "CREATE DATABASE qlass_shadow;"
+
+      - name: Prisma migrate diff drift check
+        run: |
+          ./node_modules/.bin/prisma migrate diff \
+            --from-migrations prisma/migrations \
+            --to-schema-datamodel prisma/schema.prisma \
+            --shadow-database-url "$SHADOW_DATABASE_URL" \
+            --exit-code
+
       - name: Build
         run: npm run build
+
+      - name: Integration tests
+        env:
+          QLASS_TEST_DATABASE: "1"
+        run: npm run test:integration
+
+  migrate:
+    if: github.event_name == 'workflow_dispatch' && inputs.apply_migrations && github.ref == 'refs/heads/main'
+    needs: validate
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: qlass-production-migrations
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Apply migrations from this verified commit
+        env:
+          DIRECT_URL: ${{ secrets.QLASS_MIGRATION_URL }}
+          DATABASE_URL: ${{ secrets.QLASS_MIGRATION_URL }}
+        run: |
+          test -n "$DIRECT_URL"
+          npm run db:migrate:deploy
+          npx --no-install prisma migrate status

@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth";
 
 export async function GET() {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const notifications = await prisma.notification.findMany({
     where: { userId: session.user.id },
     orderBy: { createdAt: "desc" },
@@ -17,6 +18,7 @@ export async function GET() {
 
 export async function PATCH(req: Request) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const body = await req.json();
   if (body.markAllRead) {
     await prisma.notification.updateMany({

@@ -13,6 +13,7 @@ const schema = z.object({
 
 export async function GET() {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const row = await prisma.userAiSetting.findUnique({
     where: { userId: session.user.id },
   });
@@ -31,6 +32,7 @@ export async function GET() {
 
 export async function PUT(req: Request) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   try {
     const data = schema.parse(await req.json());
     if (data.provider === "openai-compatible" && !data.baseUrl) {

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { requireClassAccess } from "@/lib/permissions";
 import { loadAiConfig } from "@/lib/ai";
-import { buildInputSchema } from "@/lib/agent/schemas";
+import { buildInputSchema, unitDraftsSchema } from "@/lib/agent/schemas";
 import { planUnit, authorDrafts, reviewDrafts } from "@/lib/agent/unit-builder";
 import type { UnitReview } from "@/lib/agent/schemas";
 
@@ -15,6 +15,7 @@ export const maxDuration = 300;
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const membership = await requireClassAccess(session.user.id, params.id, [
     ClassRole.OWNER,
     ClassRole.TEACHER,
@@ -22,7 +23,25 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
-    const input = buildInputSchema.parse(await req.json());
+    const body = await req.json();
+    if (body?.drafts !== undefined) {
+      const drafts = unitDraftsSchema.parse(body.drafts);
+      const version = new Date();
+      const run = await prisma.agentRun.create({
+        data: {
+          classId: params.id,
+          userId: session.user.id,
+          kind: "MANUAL_UNIT",
+          status: "REVIEW",
+          input: { topic: drafts.material.title, assignmentCount: drafts.assignments.length },
+          drafts,
+          updatedAt: version,
+          revisions: { create: { version, editorId: session.user.id, drafts } },
+        },
+      });
+      return NextResponse.json({ run }, { status: 201 });
+    }
+    const input = buildInputSchema.parse(body);
     const cfg = await loadAiConfig(session.user.id);
     if (!cfg) {
       return NextResponse.json(
@@ -66,9 +85,15 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         console.error("[agent] reviewer pass failed (continuing):", reviewError);
       }
 
+      const version = new Date();
       const updated = await prisma.agentRun.update({
         where: { id: run.id },
-        data: { status: "REVIEW", ...(review ? { review } : {}) },
+        data: {
+          status: "REVIEW",
+          updatedAt: version,
+          ...(review ? { review } : {}),
+          revisions: { create: { version, editorId: session.user.id, drafts } },
+        },
       });
 
       // Update per-course memory so later runs have context.
@@ -84,20 +109,21 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         update: {
           summary: `Latest unit: ${outline.title}. Objectives: ${outline.objectives.join("; ")}`,
         },
-      });
+      }).catch(() => console.error("[agent] Could not update course memory"));
 
       return NextResponse.json({ run: updated }, { status: 201 });
-    } catch (pipelineError) {
+    } catch {
       const failed = await prisma.agentRun.update({
         where: { id: run.id },
         data: {
           status: "FAILED",
-          error: pipelineError instanceof Error ? pipelineError.message : "Pipeline failed",
+          error: "Generation failed. Check your provider settings and try again.",
         },
       });
       return NextResponse.json({ run: failed }, { status: 502 });
     }
   } catch (e) {
+    if (e instanceof SyntaxError) return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.errors }, { status: 400 });
     }
@@ -107,6 +133,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const membership = await requireClassAccess(session.user.id, params.id, [
     ClassRole.OWNER,
     ClassRole.TEACHER,
@@ -114,7 +141,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
   if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const runs = await prisma.agentRun.findMany({
     where: { classId: params.id },
-    orderBy: { createdAt: "desc" },
+    orderBy: { updatedAt: "desc" },
     take: 20,
   });
   return NextResponse.json({ runs });

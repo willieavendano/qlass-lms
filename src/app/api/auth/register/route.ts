@@ -9,7 +9,10 @@ const schema = z.object({
   name: z.string().min(1).max(100),
   email: z.string().email(),
   password: z.string().min(8).max(128),
-  role: z.enum(["STUDENT", "TEACHER"]).optional(),
+  // Accepted for backward compatibility with older clients but ignored:
+  // public sign-up always creates a STUDENT. Staff roles (TEACHER/ADMIN) are
+  // granted only by an admin via PATCH /api/admin/users/[id].
+  role: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -38,10 +41,9 @@ export async function POST(req: Request) {
         name: data.name,
         email: data.email.toLowerCase(),
         passwordHash,
-        systemRole:
-          data.role === "TEACHER" ? SystemRole.TEACHER : SystemRole.STUDENT,
+        systemRole: SystemRole.STUDENT,
       },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, systemRole: true },
     });
     return NextResponse.json({ user }, { status: 201 });
   } catch (e) {

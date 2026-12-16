@@ -21,20 +21,30 @@ through the Vercel Marketplace so env vars land in the project automatically.
    vercel env add DATABASE_URL production   # value of POSTGRES_PRISMA_URL
    vercel env add DIRECT_URL production     # value of POSTGRES_URL_NON_POOLING
    ```
-3. **Set the app secrets** for `production` and `preview`: `NEXTAUTH_SECRET`,
-   `ENCRYPTION_KEY`, `CRON_SECRET`, `STORAGE_PROVIDER=supabase`,
-   `SUPABASE_STORAGE_BUCKET=qlass-uploads`, and `NEXTAUTH_URL` (the exact
-   public URL, e.g. `https://qlass-<team>.vercel.app`). Set `NEXTAUTH_URL` on
-   `production` only: preview URLs change per deployment and NextAuth trusts
-   Vercel's forwarded host there. Preview deployments also share the single
-   Supabase resource (and its database) with production, so treat preview
-   testing as testing against live data.
-4. **Create the storage bucket** `qlass-uploads` (private) in Supabase Storage.
-   The app only ever hands out short-lived signed URLs, so keep it private.
-5. **Deploy.** `vercel.json` sets the build command to
-   `npx prisma migrate deploy && npm run build`, so every deploy applies the
-   checked-in migrations before building. Pushing to `main` deploys production.
-6. **Seed** (first deploy only): `DATABASE_URL=<direct url> DIRECT_URL=<direct url> npm run db:seed`.
+3. **Separate environments.** Configure production-only `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `ENCRYPTION_KEY`, `CRON_SECRET`, `STORAGE_PROVIDER=supabase` and `SUPABASE_STORAGE_BUCKET=qlass-uploads`. Verify the Marketplace integration does not export live database or storage credentials to preview environments. Revoke any previously shared preview access and retire old previews before a school pilot.
+4. **Create private storage.** Keep the production bucket private. Use an independent project and synthetic users for staging. The repository ignores nonproduction Git builds and the build command refuses nonproduction deployments. Keep this guard until preview credentials, email, OAuth and storage are isolated. See [Vercel configuration](https://vercel.com/docs/project-configuration/vercel-json#ignorecommand).
+5. **Verify before migration.** Protect the GitHub production environment with required reviewers and main-only branch restrictions. Set its environment-only secret `QLASS_MIGRATION_URL` to the direct connection. Confirm a recoverable database and file backup. For a schema release, run the CI workflow manually on reviewed main with `apply_migrations` enabled. It requires passing validation and serializes production migrations. PRs, pushes and nightly runs only use disposable PostgreSQL. An operator can instead run `npm run db:migrate:deploy` in a controlled release environment.
+6. **Deploy the verified main commit.** The hosted build runs `npm run build` and checks `prisma migrate status`. Pending migrations block deployment. Redeploy that commit after the approved migration if necessary. Check both health and readiness and verify synthetic logins, role restrictions and a private draft before opening access. Keep the previous compatible app available. A rollback to a version that lacks grade snapshots requires a posting freeze and reconciliation before the new version resumes.
+7. **Account setup.** Public registration creates students. Have an authorized operator verify a staff identity and provision the first admin through controlled database administration. Existing admins can grant roles under Admin. Never use the demo seed on a real school deployment.
+
+### Workbench transition
+
+The December migration adds a returned-grade snapshot, unit revisions, publication receipts and account-change records. It removes legacy score text from grade notification bodies. A grade with an old return timestamp but a newer private edit is ambiguous. Only submissions still marked returned are backfilled. Review unconfirmed rows with their teacher before returning them. Previously published units remain read-only. During migration pause legacy grade writes, then cut over to the new app before restarting writes.
+
+### Reproduce the release checks locally
+
+Use a clean checkout without production environment files, Node 22, Chrome and a disposable PostgreSQL 16 instance. Set `DATABASE_URL` and `DIRECT_URL` to the same local `qlass_test` database. The integration suite starts the standalone server on loopback port 34817 with ephemeral test sessions and local temporary storage.
+
+```sh
+npm ci
+npm run prisma:validate
+npm run lint
+npm run typecheck
+npm test
+npm run db:migrate:deploy
+npm run build
+QLASS_TEST_DATABASE=1 npm run test:integration
+```
 
 The daily digest cron in `vercel.json` calls `/api/cron/digest` at 11:00 UTC.
 Vercel sends `Authorization: Bearer $CRON_SECRET` automatically when

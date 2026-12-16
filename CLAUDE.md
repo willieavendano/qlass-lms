@@ -37,7 +37,7 @@ Two env files are required and must stay in sync: the Prisma CLI reads `.env`, N
 
 **Authorization helpers** in `src/lib/permissions.ts` are the canonical way to gate access: `requireClassAccess(userId, classId, minRole?)`, `requireTeacherInClass(...)`, `isTeacherRole`, `isAdmin`. Use these rather than re-querying memberships inline.
 
-**API route convention** (`src/app/api/**/route.ts`): call `requireSession()` from `src/lib/auth.ts` first. It throws a 401 `Response` if unauthenticated. Validate request bodies with `zod`, catching `z.ZodError` to return 400. Return via `NextResponse.json(...)`.
+**API route convention** (`src/app/api/**/route.ts`): call `requireSession()` from `src/lib/auth.ts` first. If the result is a Response, return it immediately to send the 401. Validate request bodies with `zod`, catching `z.ZodError` to return 400. Return via `NextResponse.json(...)`.
 
 **Route protection** is centralized in `src/middleware.ts`, which wraps `next-auth/middleware` and lists protected path prefixes. New protected routes must be added to its `matcher`.
 
@@ -49,7 +49,7 @@ Two env files are required and must stay in sync: the Prisma CLI reads `.env`, N
 
 ## Deployment
 
-Production runs on Vercel (team `null-design`, project `qlass`, auto-deploys `main`) with Supabase for Postgres and file storage. `vercel.json` owns the build command (`prisma migrate deploy && npm run build`) and the daily digest cron. Prisma uses `DATABASE_URL` (pooled) at runtime and `DIRECT_URL` (direct) for migrations; both must be set everywhere the CLI runs. Schema changes ship as checked-in migrations under `prisma/migrations/`, never `db push`. See `docs/deployment.md`.
+Production runs on Vercel (team `null-design`, project `qlass`, auto-deploys `main`) with Supabase for Postgres and file storage. `vercel.json` owns the build command (production build followed by a migration status check) and the daily digest cron. Prisma uses `DATABASE_URL` (pooled) at runtime and `DIRECT_URL` (direct) for migrations; both must be set everywhere the CLI runs. Preview builds are disabled until isolated. Run migrations separately through the reviewed release procedure. Schema changes ship as checked-in migrations under `prisma/migrations/`, never `db push`. See `docs/deployment.md`.
 
 ## Data model
 

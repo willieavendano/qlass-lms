@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ClassRole, PostType, PostStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
+import { readReturnedGrade, returnedGradeSelect } from "@/lib/returned-grade";
 import { requireClassAccess } from "@/lib/permissions";
 import {
   buildGradebookCsv,
@@ -13,7 +14,7 @@ import {
 /**
  * Teacher-facing gradebook export. Returns a CSV matrix of students (rows) ×
  * published assignments (columns), plus a running overall percentage of the
- * work each student has been graded on. Intended for reconciling into a
+ * work explicitly returned to each student. Intended for reconciling into a
  * school's official gradebook, which stays the system of record during the
  * pilot.
  */
@@ -22,6 +23,7 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
 
   const klass = await prisma.class.findUnique({
     where: { id: params.id },
@@ -59,7 +61,7 @@ export async function GET(
     },
     orderBy: { createdAt: "asc" },
     include: {
-      assignment: { include: { submissions: { include: { grade: true } } } },
+      assignment: { include: { submissions: { include: { grade: { select: returnedGradeSelect } } } } },
     },
   });
 
@@ -74,11 +76,12 @@ export async function GET(
   for (const post of assignmentPosts) {
     const inner = new Map<string, { points: number; max: number | null }>();
     for (const sub of post.assignment?.submissions ?? []) {
-      if (sub.grade && sub.grade.points !== null) {
+      const grade = readReturnedGrade(sub.grade);
+      if (grade && grade.points !== null) {
         inner.set(sub.studentId, {
-          points: sub.grade.points,
+          points: grade.points,
           // Fall back to the assignment's own points if the grade omits a max.
-          max: sub.grade.maxPoints ?? post.points ?? null,
+          max: grade.maxPoints ?? post.points ?? null,
         });
       }
     }

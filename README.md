@@ -101,12 +101,16 @@ All protected routes require a valid NextAuth session.
 docker compose --profile full up -d
 ```
 
+### Teacher workbench
+
+See the [implementation notes](docs/workbench-implementation.md) for the draft, release and grading workflow, verification and outstanding work.
+
 ### Vercel + Supabase (reference hosted setup)
 
 1. `vercel link` then `vercel integration add supabase` (Postgres + Storage from one project)
 2. Map `DATABASE_URL` / `DIRECT_URL` to the pooled / direct Supabase URLs, set `NEXTAUTH_*`,
    `ENCRYPTION_KEY`, `CRON_SECRET`, and `STORAGE_PROVIDER=supabase`
-3. Push to `main` — `vercel.json` runs `prisma migrate deploy` before every build
+3. Apply reviewed migrations through the protected release procedure. Vercel production builds check migration status. Preview builds are disabled until isolated.
 
 Full steps in [docs/deployment.md](docs/deployment.md).
 

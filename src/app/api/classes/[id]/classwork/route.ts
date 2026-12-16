@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { PostStatus, PostType } from "@prisma/client";
+import { PostType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
+import { releasedClassworkStatuses } from "@/lib/classwork-access";
 import { requireClassAccess } from "@/lib/permissions";
 
 export async function GET(
@@ -9,20 +10,25 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const membership = await requireClassAccess(session.user.id, params.id);
   if (!membership) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  const statuses = releasedClassworkStatuses(membership.role);
+  if (!statuses.length) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const posts = await prisma.post.findMany({
     where: {
       classId: params.id,
       type: { in: [PostType.ASSIGNMENT, PostType.QUESTION, PostType.MATERIAL] },
-      status: { in: [PostStatus.PUBLISHED, PostStatus.DRAFT] },
+      status: { in: statuses },
     },
     orderBy: [{ category: { order: "asc" } }, { dueDate: "asc" }],
     include: {
       category: true,
-      assignment: {
+      assignment: membership.role === "STUDENT" ? false : {
         include: { _count: { select: { submissions: true } } },
       },
     },

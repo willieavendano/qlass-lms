@@ -12,6 +12,7 @@ import { isDemoMode, listDemoCourses } from "@/lib/classroom-demo";
  */
 export async function GET() {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   if (
     session.user.systemRole !== SystemRole.TEACHER &&
     session.user.systemRole !== SystemRole.ADMIN

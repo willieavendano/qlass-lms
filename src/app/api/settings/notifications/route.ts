@@ -10,6 +10,7 @@ const schema = z.object({
 
 export async function GET() {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
     select: { emailDigest: true },
@@ -19,6 +20,7 @@ export async function GET() {
 
 export async function PATCH(req: Request) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   try {
     const data = schema.parse(await req.json());
     const user = await prisma.user.update({

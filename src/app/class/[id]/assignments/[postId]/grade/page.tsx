@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -11,7 +11,7 @@ type QueueItem = {
     status: string;
     textResponse: string | null;
     isLate: boolean;
-    grade: { points: number | null; feedback: string | null } | null;
+    grade: { points: number | null; feedback: string | null; returnedAt: string | null } | null;
   } | null;
 };
 
@@ -21,19 +21,24 @@ export default function GradePage({
   params: { id: string; postId: string };
 }) {
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [selected, setSelected] = useState<QueueItem | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = queue.find((item) => item.student.id === selectedId);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const [points, setPoints] = useState("");
   const [feedback, setFeedback] = useState("");
 
-  function load() {
-    fetch(`/api/assignments/${params.postId}/submissions`)
-      .then((r) => r.json())
-      .then((d) => setQueue(d.queue ?? []));
-  }
+  const load = useCallback(async () => {
+    const res = await fetch(`/api/assignments/${params.postId}/submissions`);
+    if (!res.ok) throw new Error("Submissions unavailable");
+    const data = await res.json();
+    if (data.post.classId !== params.id) throw new Error("Submissions unavailable");
+    setQueue(data.queue);
+  }, [params.id, params.postId]);
 
   useEffect(() => {
-    load();
-  }, [params.postId]);
+    void load().catch(() => setError("Submissions unavailable"));
+  }, [load]);
 
   useEffect(() => {
     if (selected?.submission?.grade) {
@@ -47,16 +52,29 @@ export default function GradePage({
 
   async function saveGrade(returnToStudent: boolean) {
     if (!selected?.submission) return;
-    await fetch(`/api/grades/${selected.submission.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        points: points ? parseFloat(points) : undefined,
-        feedback,
-        returnToStudent: returnToStudent,
-      }),
-    });
-    load();
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/grades/${selected.submission.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          points: points ? Number(points) : undefined,
+          feedback,
+          returnToStudent,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        setError(typeof data.error === "string" ? data.error : "Check the grade and try again");
+        return;
+      }
+      await load();
+    } catch {
+      setError("Could not update the grade view");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -66,7 +84,7 @@ export default function GradePage({
           <li key={item.student.id}>
             <button
               type="button"
-              onClick={() => setSelected(item)}
+              onClick={() => setSelectedId(item.student.id)}
               className={`w-full rounded-lg px-3 py-2 text-left text-sm ${
                 selected?.student.id === item.student.id
                   ? "bg-teal-100 dark:bg-teal-900/40"
@@ -83,6 +101,7 @@ export default function GradePage({
         ))}
       </ul>
       <div className="flex-1">
+        {error && <p role="alert">{error}</p>}
         {selected ? (
           <div className="space-y-4">
             <h3 className="font-semibold">
@@ -95,7 +114,7 @@ export default function GradePage({
             ) : (
               <p className="text-slate-500 text-sm">No submission yet.</p>
             )}
-            {selected.submission && (
+            {selected.submission && selected.submission.status !== "ASSIGNED" && (
               <>
                 <div>
                   <label className="text-sm font-medium">Points</label>
@@ -115,10 +134,11 @@ export default function GradePage({
                   />
                 </div>
                 <div className="flex gap-2">
-                  <Button onClick={() => saveGrade(false)}>Save grade</Button>
-                  <Button variant="secondary" onClick={() => saveGrade(true)}>
-                    Return to student
-                  </Button>
+                  <Button disabled={saving} onClick={() => saveGrade(false)}>Save grade</Button>
+                  {selected.submission.grade?.returnedAt && <span className="text-xs self-center">Edits stay private until returned.</span>}
+                    <Button disabled={saving} variant="secondary" onClick={() => saveGrade(true)}>
+                      {selected.submission.grade?.returnedAt ? "Return changes" : "Return to student"}
+                    </Button>
                 </div>
               </>
             )}

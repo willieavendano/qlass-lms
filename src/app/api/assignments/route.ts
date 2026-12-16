@@ -12,13 +12,14 @@ const schema = z.object({
   instructions: z.string().optional(),
   dueDate: z.string().datetime().optional(),
   points: z.number().int().min(0).optional(),
-  categoryId: z.string().optional(),
+  categoryId: z.string().min(1).optional(),
   publish: z.boolean().optional(),
   allowLate: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   try {
     const data = schema.parse(await req.json());
     const membership = await requireClassAccess(session.user.id, data.classId, [
@@ -27,6 +28,12 @@ export async function POST(req: Request) {
     ]);
     if (!membership) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (data.categoryId && !(await prisma.assignmentCategory.findFirst({
+      where: { id: data.categoryId, classId: data.classId },
+      select: { id: true },
+    }))) {
+      return NextResponse.json({ error: "Choose a topic in this class" }, { status: 400 });
     }
     const post = await prisma.post.create({
       data: {

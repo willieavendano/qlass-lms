@@ -321,6 +321,7 @@ export async function importDemoCourse(
                 points: Math.round(work.points * 0.9),
                 maxPoints: work.points,
                 returnedAt: new Date(),
+                returnedSnapshot: { points: Math.round(work.points * 0.9), maxPoints: work.points, feedback: null },
               },
               update: {},
             });

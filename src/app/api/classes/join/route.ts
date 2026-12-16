@@ -11,6 +11,7 @@ const schema = z.object({
 
 export async function POST(req: Request) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   // Throttle join-code guessing per user (codes are short and enumerable).
   const limit = rateLimit(`join:${session.user.id}`, {
     limit: 15,
@@ -26,13 +27,16 @@ export async function POST(req: Request) {
     if (!classroom) {
       return NextResponse.json({ error: "Invalid join code" }, { status: 404 });
     }
+    if (classroom.joinPermission !== "ANYONE_WITH_CODE" || session.user.systemRole === "GUARDIAN") {
+      return NextResponse.json({ error: "Ask the teacher for access" }, { status: 403 });
+    }
     const existing = await prisma.classMembership.findUnique({
       where: {
         classId_userId: { classId: classroom.id, userId: session.user.id },
       },
     });
     if (existing) {
-      return NextResponse.json({ class: classroom, alreadyMember: true });
+      return NextResponse.json({ class: { id: classroom.id, name: classroom.name, section: classroom.section, bannerColor: classroom.bannerColor }, alreadyMember: true });
     }
     await prisma.classMembership.create({
       data: {
@@ -41,7 +45,7 @@ export async function POST(req: Request) {
         role: ClassRole.STUDENT,
       },
     });
-    return NextResponse.json({ class: classroom });
+    return NextResponse.json({ class: { id: classroom.id, name: classroom.name, section: classroom.section, bannerColor: classroom.bannerColor } });
   } catch (e) {
     if (e instanceof z.ZodError) {
       return NextResponse.json({ error: e.errors }, { status: 400 });

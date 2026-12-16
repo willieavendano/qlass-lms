@@ -304,7 +304,8 @@ export async function importCourse(
       const id = await upsertRosterUser(
         t.profile ?? undefined,
         t.userId ?? undefined,
-        SystemRole.TEACHER
+        // The course role is independent. System staff access requires an admin.
+        SystemRole.STUDENT
       );
       if (id) {
         teacherUserIds.push(id);
@@ -613,6 +614,12 @@ export async function importCourse(
           counts.submissions++;
 
           if (hasGrade) {
+            const released = sub.state === "RETURNED" && sub.assignedGrade != null
+              ? {
+                  returnedAt: sub.updateTime ? new Date(sub.updateTime) : new Date(),
+                  returnedSnapshot: { points: sub.assignedGrade, maxPoints: mapped.maxPoints, feedback: null },
+                }
+              : {};
             await prisma.grade.upsert({
               where: { submissionId: submission.id },
               create: {
@@ -620,22 +627,12 @@ export async function importCourse(
                 graderId: userId,
                 points: grade,
                 maxPoints: mapped.maxPoints,
-                returnedAt:
-                  sub.state === "RETURNED"
-                    ? sub.updateTime
-                      ? new Date(sub.updateTime)
-                      : new Date()
-                    : null,
+                ...released,
               },
               update: {
                 points: grade,
                 maxPoints: mapped.maxPoints,
-                returnedAt:
-                  sub.state === "RETURNED"
-                    ? sub.updateTime
-                      ? new Date(sub.updateTime)
-                      : new Date()
-                    : undefined,
+                ...released,
               },
             });
             counts.grades++;

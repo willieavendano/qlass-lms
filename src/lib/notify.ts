@@ -33,6 +33,12 @@ export async function notifyUsers(
     })),
   });
 
+  await emailImmediateRecipients(userIds, payload);
+}
+
+/** Call only after the transaction that persists notifications has committed. */
+export async function emailImmediateRecipients(userIds: string[], payload: NotificationPayload) {
+  if (!userIds.length) return;
   try {
     const immediate = await prisma.user.findMany({
       where: {

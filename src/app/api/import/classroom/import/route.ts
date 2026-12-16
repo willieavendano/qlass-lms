@@ -31,6 +31,7 @@ const schema = z.object({
  */
 export async function POST(req: Request) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   if (
     session.user.systemRole !== SystemRole.TEACHER &&
     session.user.systemRole !== SystemRole.ADMIN

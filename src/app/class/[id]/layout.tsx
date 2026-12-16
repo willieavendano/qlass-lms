@@ -17,10 +17,11 @@ export default function ClassLayout({
     bannerColor: string;
   } | null>(null);
 
+  const [role, setRole] = useState<string>();
   useEffect(() => {
     fetch(`/api/classes/${params.id}`)
       .then((r) => r.json())
-      .then((d) => setClassroom(d.class));
+      .then((d) => { setClassroom(d.class); setRole(d.membership?.role); });
   }, [params.id]);
 
   return (
@@ -33,7 +34,7 @@ export default function ClassLayout({
         />
       )}
       <div className="mt-6">
-        <ClassNav classId={params.id} />
+        <ClassNav classId={params.id} teacher={role === "OWNER" || role === "TEACHER"} />
         <div className="mt-6">{children}</div>
       </div>
     </div>
