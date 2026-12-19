@@ -466,3 +466,110 @@ model AccountChange {
 
   @@index([targetId, createdAt])
 }
+
+// ---------------------------------------------------------------------------
+// School records (SchoolOS). One school per deployment. A Person is a record
+// subject, decoupled from login: userId optionally links an account but is
+// never required. A person may hold a student record, a staff record, or both.
+// Records are deactivated by a dated status change, never deleted. See
+// docs/records.md.
+// ---------------------------------------------------------------------------
+
+enum StudentRecordStatus {
+  ACTIVE
+  INACTIVE
+  WITHDRAWN
+  TRANSFERRED
+  GRADUATED
+}
+
+enum StaffRecordStatus {
+  ACTIVE
+  ON_LEAVE
+  INACTIVE
+  SEPARATED
+}
+
+model Person {
+  id            String         @id @default(cuid())
+  givenName     String
+  familyName    String
+  preferredName String?
+  // Sensitive: only returned by the admin detail view, never the directory.
+  dateOfBirth   DateTime?      @db.Date
+  email         String?
+  phone         String?
+  notes         String?        @db.Text
+  // Optional link to a login account. Plain column: no FK into User, so a
+  // record survives account removal.
+  userId        String?        @unique
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  student       StudentRecord?
+  staff         StaffRecord?
+
+  @@index([familyName, givenName])
+}
+
+model StudentRecord {
+  id                String              @id @default(cuid())
+  personId          String              @unique
+  // Stable external identifier (SIS/state ID). Immutable once created.
+  studentNumber     String              @unique
+  gradeLevel        String?
+  enrolledOn        DateTime            @db.Date
+  status            StudentRecordStatus @default(ACTIVE)
+  statusEffectiveOn DateTime            @db.Date
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  person            Person              @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@index([status])
+}
+
+model StaffRecord {
+  id                String            @id @default(cuid())
+  personId          String            @unique
+  // Stable external identifier (HR/payroll ID). Immutable once created.
+  employeeNumber    String            @unique
+  jobTitle          String?
+  department        String?
+  hiredOn           DateTime          @db.Date
+  status            StaffRecordStatus @default(ACTIVE)
+  statusEffectiveOn DateTime          @db.Date
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  person            Person            @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@index([status])
+}
+
+// Append-only dated status history for student and staff records.
+model RecordStatusChange {
+  id          String   @id @default(cuid())
+  personId    String
+  recordKind  String   // STUDENT | STAFF
+  recordId    String
+  fromStatus  String?
+  toStatus    String
+  effectiveOn DateTime @db.Date
+  reason      String?
+  actorId     String
+  createdAt   DateTime @default(now())
+
+  @@index([personId, createdAt])
+  @@index([recordId, effectiveOn])
+}
+
+// Append-only audit of record edits. Sensitive values are redacted: the
+// event names the field that changed, not its contents.
+model RecordAuditEvent {
+  id        String   @id @default(cuid())
+  personId  String
+  actorId   String
+  action    String   // CREATE | UPDATE | STATUS
+  changes   Json
+  createdAt DateTime @default(now())
+
+  @@index([personId, createdAt])
+}

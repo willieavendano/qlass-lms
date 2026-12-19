@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkCurriculum } from "./curriculum-flow.mjs";
 import { checkExport } from "./export-flow.mjs";
+import { checkRecords } from "./records-flow.mjs";
 import { checkWorker, mockProvider } from "./worker-flow.mjs";
 import { checkTeacherFlow } from "./teacher-flow.mjs";
 import { test } from "node:test";
@@ -155,6 +156,7 @@ test("teacher review → private save → release → submission → returned gr
   await checkWorker({ db, teach, learn, builds, provider, url });
   await checkCurriculum({ db, teacher, teach, learn, id, drafts, base, origin });
   await checkExport({ teach, learn, builds, uploadDir, drafts });
+  await checkRecords({ db, admin, teach, learn, origin, student });
   const release = { updatedAt: hidden.post.updatedAt, publish: true };
   await learn(hiddenPath, "PATCH", release, 403);
   await teach(hiddenPath, "PATCH", release);
