@@ -10,6 +10,7 @@ export type AssignmentDraft = {
   title: string;
   instructions: string;
   points: number;
+  dueDate?: string;
   questions: string[];
 };
 export type UnitDrafts = {
@@ -20,6 +21,12 @@ export type DraftErrors = Record<string, string>;
 
 export const MAX_QUESTIONS = 8;
 export const MAX_POINTS = 1000;
+
+function localDateTime(iso?: string) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 
 export function blankAssignment(): AssignmentDraft {
   return { title: "", instructions: "", points: 100, questions: [""] };
@@ -41,6 +48,7 @@ export function toDrafts(value: unknown): UnitDrafts | null {
       return {
         title: typeof a.title === "string" ? a.title : "",
         instructions: typeof a.instructions === "string" ? a.instructions : "",
+        ...(a.dueDate && Number.isFinite(Date.parse(a.dueDate)) ? { dueDate: a.dueDate } : {}),
         points: typeof a.points === "number" ? a.points : 100,
         questions: Array.isArray(a.questions)
           ? a.questions.map((q) => (typeof q === "string" ? q : ""))
@@ -182,6 +190,21 @@ export function UnitDraftEditor({
                 <FieldError id={`err-a${i}.points`} message={errors[`a${i}.points`]} />
               </label>
             </div>
+
+            <label className={`${labelClass} mt-3`}>
+              Due date and time (local, optional)
+              <Input
+                type="datetime-local"
+                className="mt-1 min-w-0"
+                value={localDateTime(a.dueDate)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (!value || Number.isFinite(Date.parse(value))) {
+                    setAssignment(i, { dueDate: value ? new Date(value).toISOString() : undefined });
+                  }
+                }}
+              />
+            </label>
 
             <label className={`${labelClass} mt-3`}>
               Instructions

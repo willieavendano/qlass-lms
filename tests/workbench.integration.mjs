@@ -3,6 +3,7 @@
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkCurriculum } from "./curriculum-flow.mjs";
 import { checkWorker, mockProvider } from "./worker-flow.mjs";
 import { checkTeacherFlow } from "./teacher-flow.mjs";
 import { test } from "node:test";
@@ -151,6 +152,7 @@ test("teacher review → private save → release → submission → returned gr
   assert.equal(await notices("GRADE_POSTED"), 2);
   await checkTeacherFlow(origin, id, teacher.token, student.token);
   await checkWorker({ db, teach, learn, builds, provider, url });
+  await checkCurriculum({ db, teacher, teach, learn, id, drafts, base, origin });
   const release = { updatedAt: hidden.post.updatedAt, publish: true };
   await learn(hiddenPath, "PATCH", release, 403);
   await teach(hiddenPath, "PATCH", release);

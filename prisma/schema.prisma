@@ -349,6 +349,45 @@ model SystemSettings {
   updatedAt       DateTime @updatedAt
 }
 
+// A curriculum document a teacher uploaded, kept so it can be placed again.
+// Standalone by design: ids are plain strings, with no relation to User.
+model CurriculumImport {
+  id            String   @id @default(cuid())
+  ownerId       String
+  curriculumKey String
+  title         String
+  formatVersion Int
+  contentHash   String
+  document      Json
+  createdAt     DateTime @default(now())
+
+  placements CurriculumPlacement[]
+
+  @@unique([ownerId, contentHash])
+  @@index([ownerId, createdAt])
+}
+
+// One curriculum unit placed in one class as a private Unit Builder run.
+// The unique key is what makes confirming the same import twice safe.
+model CurriculumPlacement {
+  id            String   @id @default(cuid())
+  importId      String
+  classId       String
+  curriculumKey String
+  unitKey       String
+  runId         String   @unique
+  draftsHash    String
+  runVersion    DateTime
+  placedById    String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  import CurriculumImport @relation(fields: [importId], references: [id])
+
+  @@unique([classId, curriculumKey, unitKey])
+  @@index([importId])
+}
+
 model CourseMemory {
   id         String   @id @default(cuid())
   classId    String   @unique

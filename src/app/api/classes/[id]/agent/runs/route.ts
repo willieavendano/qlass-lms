@@ -67,7 +67,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   }
 }
 
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
+export async function GET(req: Request, { params }: { params: { id: string } }) {
   const session = await requireSession();
   if (session instanceof Response) return session;
   const membership = await requireClassAccess(session.user.id, params.id, [
@@ -75,10 +75,23 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     ClassRole.TEACHER,
   ]);
   if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  const runs = await prisma.agentRun.findMany({
-    where: { classId: params.id },
-    orderBy: { updatedAt: "desc" },
-    take: 20,
+  const cursor = new URL(req.url).searchParams.get("cursor");
+  const anchor = cursor && await prisma.agentRun.findFirst({
+    where: { id: cursor, classId: params.id },
+    select: { updatedAt: true, id: true },
   });
-  return NextResponse.json({ runs });
+  if (cursor && !anchor) return NextResponse.json({ error: "Refresh the saved units list." }, { status: 400 });
+  const runs = await prisma.agentRun.findMany({
+    where: {
+      classId: params.id,
+      ...(anchor ? { OR: [
+        { updatedAt: { lt: anchor.updatedAt } },
+        { updatedAt: anchor.updatedAt, id: { lt: anchor.id } },
+      ] } : {}),
+    },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    take: 21,
+    omit: { leaseToken: true, leaseExpiresAt: true, reviewCompleted: true },
+  });
+  return NextResponse.json({ runs: runs.slice(0, 20), nextCursor: runs.length > 20 ? runs[19].id : null });
 }

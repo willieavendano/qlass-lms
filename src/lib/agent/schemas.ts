@@ -9,11 +9,15 @@ export const unitOutlineSchema = z.object({
 });
 export type UnitOutline = z.infer<typeof unitOutlineSchema>;
 
-export const assignmentDraftSchema = z.object({
+const generatedAssignmentSchema = z.object({
   title: z.string().trim().min(1),
   instructions: z.string().trim().min(1),
   points: z.number().int().min(0).max(1000),
   questions: z.array(z.string().trim().min(1)).min(1).max(8),
+});
+// Placement is a teacher decision. Keep dates out of the model's output schema.
+export const assignmentDraftSchema = generatedAssignmentSchema.extend({
+  dueDate: z.string().datetime({ offset: true }).optional(),
 });
 export type AssignmentDraft = z.infer<typeof assignmentDraftSchema>;
 
@@ -26,6 +30,9 @@ export type MaterialDraft = z.infer<typeof materialDraftSchema>;
 export const unitDraftsSchema = z.object({
   assignments: z.array(assignmentDraftSchema).min(1).max(8),
   material: materialDraftSchema,
+});
+export const generatedDraftsSchema = unitDraftsSchema.extend({
+  assignments: z.array(generatedAssignmentSchema).min(1).max(8),
 });
 export type UnitDrafts = z.infer<typeof unitDraftsSchema>;
 
