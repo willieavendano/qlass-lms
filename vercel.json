@@ -1,7 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "npx prisma migrate deploy && npm run build",
+  "ignoreCommand": "test \"$VERCEL_ENV\" != production",
+  "buildCommand": "test \"$VERCEL_ENV\" = production && npm run build && npx --no-install prisma migrate status",
   "crons": [
     { "path": "/api/cron/digest", "schedule": "0 11 * * *" }
   ]

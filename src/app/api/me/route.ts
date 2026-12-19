@@ -18,6 +18,7 @@ const schema = z.object({ confirmEmail: z.string().email() });
  */
 export async function DELETE(req: Request) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const userId = session.user.id;
 
   try {

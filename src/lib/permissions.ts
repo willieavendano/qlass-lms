@@ -33,3 +33,21 @@ export async function requireTeacherInClass(userId: string, classId: string) {
 export function isAdmin(systemRole: SystemRole) {
   return systemRole === SystemRole.ADMIN;
 }
+
+/** Staff system roles: may run teacher-only tools such as Classroom import. */
+export function isStaffRole(systemRole: SystemRole) {
+  return systemRole === SystemRole.ADMIN || systemRole === SystemRole.TEACHER;
+}
+
+/**
+ * The only User fields admin endpoints may return. Never add passwordHash,
+ * googleUserId or other credentials here.
+ */
+export const ADMIN_USER_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  systemRole: true,
+  suspended: true,
+  createdAt: true,
+} as const;

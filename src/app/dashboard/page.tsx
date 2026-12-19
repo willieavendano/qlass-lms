@@ -15,9 +15,8 @@ type ClassItem = {
   name: string;
   section: string | null;
   bannerColor: string;
-  joinCode: string;
   role: string;
-  memberCount: number;
+  memberCount?: number;
 };
 
 type Upcoming = {
@@ -36,7 +35,7 @@ export default function DashboardPage() {
   const [newClass, setNewClass] = useState({ name: "", section: "" });
   const [loading, setLoading] = useState(true);
   const { data: session } = useSession();
-  const canImport =
+  const isStaff =
     session?.user?.systemRole === "TEACHER" ||
     session?.user?.systemRole === "ADMIN";
 
@@ -116,11 +115,11 @@ export default function DashboardPage() {
                   Join
                 </Button>
               </form>
-              <Button size="sm" onClick={() => setShowCreate(!showCreate)}>
+              {isStaff && <Button size="sm" onClick={() => setShowCreate(!showCreate)}>
                 <Plus className="h-4 w-4" aria-hidden />
                 Create
-              </Button>
-              {canImport && (
+              </Button>}
+              {isStaff && (
                 <Link href="/dashboard/import">
                   <Button size="sm" variant="outline">
                     <Download className="h-4 w-4" aria-hidden />
@@ -131,7 +130,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {showCreate && (
+          {isStaff && showCreate && (
             <Card className="mb-6">
               <CardContent className="pt-6">
                 <form onSubmit={createClass} className="flex flex-wrap gap-4">
@@ -179,7 +178,7 @@ export default function DashboardPage() {
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                       {c.role}
                     </span>
-                    <span>{c.memberCount} members</span>
+                    {c.memberCount != null && <span>{c.memberCount} members</span>}
                   </div>
                 </article>
               </Link>
@@ -189,7 +188,7 @@ export default function DashboardPage() {
                 className="col-span-full"
                 icon={GraduationCap}
                 title="No classes yet"
-                description="Create a class, join with a code, or import from Google Classroom to get started."
+                description={isStaff ? "Create a class, join with a code, or import from Google Classroom." : "Enter a class code from your teacher to get started."}
               />
             )}
           </div>

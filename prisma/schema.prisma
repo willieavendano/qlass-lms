@@ -272,6 +272,8 @@ model Grade {
   feedback      String?  @db.Text
   privateComment String? @db.Text
   returnedAt    DateTime?
+  // Only the last explicitly released values are visible to learners.
+  returnedSnapshot Json?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -371,8 +373,13 @@ model AgentRun {
   outline   Json?
   drafts    Json?
   review    Json?
+  publication Json?
+  revisions UnitRevision[]
   model     String?
   error     String?  @db.Text
+  leaseToken String?
+  leaseExpiresAt DateTime?
+  reviewCompleted Boolean @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -380,6 +387,8 @@ model AgentRun {
   user  User  @relation(fields: [userId], references: [id])
 
   @@index([classId])
+  @@index([kind, status, createdAt])
+  @@index([kind, status, leaseExpiresAt])
 }
 
 model UserAiSetting {
@@ -393,4 +402,28 @@ model UserAiSetting {
   updatedAt DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Append-only record of saved work. The approved version is named in publication.
+model UnitRevision {
+  id        String   @id @default(cuid())
+  runId     String
+  editorId  String
+  version   DateTime
+  drafts    Json
+  run       AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, version])
+}
+
+// Retain the minimal decision record even after an account is removed.
+model AccountChange {
+  id        String   @id @default(cuid())
+  actorId   String
+  targetId  String
+  before    Json
+  after     Json
+  createdAt DateTime @default(now())
+
+  @@index([targetId, createdAt])
 }

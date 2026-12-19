@@ -16,6 +16,7 @@ export async function PATCH(
   { params }: { params: { id: string } }
 ) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const membership = await requireClassAccess(session.user.id, params.id, [
     ClassRole.OWNER,
     ClassRole.TEACHER,
@@ -23,7 +24,9 @@ export async function PATCH(
   if (!membership) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  const data = schema.parse(await req.json());
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "Invalid class settings" }, { status: 400 });
+  const data = parsed.data;
   const classroom = await prisma.class.update({
     where: { id: params.id },
     data,

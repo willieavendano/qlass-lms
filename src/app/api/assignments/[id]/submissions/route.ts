@@ -9,6 +9,7 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const post = await prisma.post.findUnique({
     where: { id: params.id },
     include: { assignment: true },

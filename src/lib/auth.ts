@@ -6,7 +6,8 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { rateLimit } from "@/lib/ratelimit";
-import type { SystemRole } from "@prisma/client";
+import { SystemRole } from "@prisma/client";
+import type { JWT } from "next-auth/jwt";
 
 declare module "next-auth" {
   interface Session {
@@ -103,25 +104,25 @@ export const authOptions: NextAuthOptions = {
     }),
   ],
   callbacks: {
-    async jwt({ token, user, trigger, session }) {
-      if (user) {
-        token.id = user.id;
-        token.systemRole = user.systemRole;
-      }
-      if (trigger === "update" && session?.systemRole) {
-        token.systemRole = session.systemRole;
-      }
-      if (token.email && !token.systemRole) {
-        const dbUser = await prisma.user.findUnique({
-          where: { email: token.email },
-          select: { id: true, systemRole: true, suspended: true },
-        });
-        if (dbUser && !dbUser.suspended) {
-          token.id = dbUser.id;
-          token.systemRole = dbUser.systemRole;
-        }
-      }
-      return token;
+    // Block OAuth sign-in for suspended accounts. Credentials sign-in already
+    // refuses suspended users in authorize().
+    async signIn({ user }) {
+      const email = user?.email?.toLowerCase();
+      if (!email) return true;
+      const dbUser = await prisma.user.findUnique({
+        where: { email },
+        select: { suspended: true },
+      });
+      return !dbUser?.suspended;
+    },
+    // The role and suspension state are server-authoritative: every time the
+    // JWT is read we re-load them from the database. Client-supplied session
+    // updates (`useSession().update(...)`) are deliberately ignored, so a user
+    // can never raise their own systemRole. A deleted or suspended user's
+    // token is revoked (see syncTokenWithDatabase).
+    async jwt({ token, user }) {
+      if (user?.id) token.id = user.id;
+      return syncTokenWithDatabase(token);
     },
     async session({ session, token }) {
       if (session.user) {
@@ -133,6 +134,37 @@ export const authOptions: NextAuthOptions = {
   },
 };
 
+/**
+ * Thrown from the jwt callback when a token no longer maps to an active user.
+ * next-auth catches it, clears the session cookie and returns an empty
+ * session, so getServerSession() yields null and requireSession() 401s.
+ */
+export class SessionRevokedError extends Error {
+  constructor(reason: string) {
+    super(`Session revoked: ${reason}`);
+    this.name = "SessionRevokedError";
+  }
+}
+
+/**
+ * Re-derive identity-bearing claims (id, systemRole) from the database.
+ * Never trusts a systemRole already on the token.
+ */
+export async function syncTokenWithDatabase(token: JWT): Promise<JWT> {
+  const select = { id: true, systemRole: true, suspended: true } as const;
+  const dbUser = token.id
+    ? await prisma.user.findUnique({ where: { id: token.id }, select })
+    : token.email
+      ? await prisma.user.findUnique({
+          where: { email: token.email.toLowerCase() },
+          select,
+        })
+      : null;
+  if (!dbUser) throw new SessionRevokedError("user not found");
+  if (dbUser.suspended) throw new SessionRevokedError("user suspended");
+  return { ...token, id: dbUser.id, systemRole: dbUser.systemRole };
+}
+
 export function getSession() {
   return getServerSession(authOptions);
 }
@@ -140,10 +172,38 @@ export function getSession() {
 export async function requireSession() {
   const session = await getSession();
   if (!session?.user?.id) {
-    throw new Response(JSON.stringify({ error: "Unauthorized" }), {
+    return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
       headers: { "Content-Type": "application/json" },
     });
   }
   return session;
+}
+
+/**
+ * Require an authenticated, non-suspended ADMIN. The role comes from the
+ * database on every request (via the jwt callback), not from a stale cookie.
+ * Throws a 401/403 Response for the admin route error handler.
+ */
+export async function requireAdmin() {
+  const session = await requireSession();
+  if (session instanceof Response) throw session;
+  if (session.user.systemRole !== SystemRole.ADMIN) {
+    throw new Response(JSON.stringify({ error: "Forbidden" }), {
+      status: 403,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  return session;
+}
+
+/**
+ * Next.js route handlers do not convert a thrown Response into a reply (it
+ * becomes a 500). Wrap a handler body in try/catch and pass the error here to
+ * return the 401/403 thrown by requireAdmin(); anything else
+ * is rethrown.
+ */
+export function authErrorResponse(error: unknown): Response {
+  if (error instanceof Response) return error;
+  throw error;
 }

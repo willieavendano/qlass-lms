@@ -1,94 +1,110 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { ClassRole, NotificationType, PostStatus, PostType } from "@prisma/client";
+import { ClassRole, NotificationType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
-import { requireClassAccess } from "@/lib/permissions";
-import { unitDraftsSchema } from "@/lib/agent/schemas";
-import { notifyUsers } from "@/lib/notify";
+import { requireTeacherInClass } from "@/lib/permissions";
+import { unitDraftsSchema, unitOutlineSchema } from "@/lib/agent/schemas";
+import { emailImmediateRecipients } from "@/lib/notify";
 
-// The teacher may edit/trim drafts client-side, so accept the final drafts in the body.
-const schema = z.object({ drafts: unitDraftsSchema });
+const approval = z.object({ updatedAt: z.string().datetime() }).strict();
+const receipt = z.object({
+  version: z.string(),
+  createdPostIds: z.array(z.string()),
+});
 
 export async function POST(
   req: Request,
   { params }: { params: { id: string; runId: string } }
 ) {
   const session = await requireSession();
-  const membership = await requireClassAccess(session.user.id, params.id, [
-    ClassRole.OWNER,
-    ClassRole.TEACHER,
-  ]);
-  if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (session instanceof Response) return session;
+  const { user } = session;
+  if (!(await requireTeacherInClass(user.id, params.id))) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  const parsed = approval.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Review and save the unit before publishing." }, { status: 400 });
+  }
 
-  try {
-    const { drafts } = schema.parse(await req.json());
-    const run = await prisma.agentRun.findFirst({
-      where: { id: params.runId, classId: params.id },
+  const classId = params.id;
+  const version = new Date(parsed.data.updatedAt);
+  const key = { id: params.runId, classId };
+  const result = await prisma.$transaction(async (tx) => {
+    // This conditional write holds the run lock through publication. A second
+    // request waits for commit, then reads the first request's receipt.
+    const claim = await tx.agentRun.updateMany({
+      where: { ...key, status: "REVIEW", updatedAt: version },
+      data: { status: "PUBLISHING" },
     });
-    if (!run) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const run = await tx.agentRun.findFirst({ where: key });
+    if (!run) return { response: NextResponse.json({ error: "Unit not found" }, { status: 404 }) };
+    if (!claim.count) {
+      const prior = receipt.safeParse(run.publication);
+      if (run.status === "PUBLISHED" && prior.success && prior.data.version === version.toISOString()) {
+        return { response: NextResponse.json({ run, createdPostIds: prior.data.createdPostIds }) };
+      }
+      return { response: NextResponse.json({ error: "Reopen this unit to review the latest version." }, { status: 409 }) };
+    }
 
-    const created: string[] = [];
-    for (const a of drafts.assignments) {
-      const instructions = `${a.instructions}\n\nQuestions:\n${a.questions
-        .map((q, i) => `${i + 1}. ${q}`)
-        .join("\n")}`;
-      const post = await prisma.post.create({
+    const drafts = unitDraftsSchema.parse(run.drafts);
+    const outline = unitOutlineSchema.safeParse(run.outline);
+    const category = await tx.assignmentCategory.create({
+      data: { classId, name: outline.success ? outline.data.title : drafts.material.title },
+    });
+    const common = {
+      classId,
+      authorId: user.id,
+      status: "PUBLISHED" as const,
+      categoryId: category.id,
+      publishedAt: new Date(),
+      aiGenerated: run.kind !== "MANUAL_UNIT",
+    };
+    const createdPostIds: string[] = [];
+    for (const item of drafts.assignments) {
+      const questions = item.questions.map((q, i) => (i + 1) + ". " + q).join("\n");
+      const post = await tx.post.create({
         data: {
-          classId: params.id,
-          authorId: session.user.id,
-          type: PostType.ASSIGNMENT,
-          status: PostStatus.PUBLISHED,
-          title: a.title,
-          points: a.points,
-          aiGenerated: true,
-          publishedAt: new Date(),
-          assignment: { create: { instructions } },
+          ...common, type: "ASSIGNMENT", title: item.title, points: item.points,
+          assignment: { create: { instructions: item.instructions + "\n\nQuestions:\n" + questions } },
         },
       });
-      created.push(post.id);
+      createdPostIds.push(post.id);
     }
-
-    // The explainer material as a MATERIAL post.
-    await prisma.post.create({
-      data: {
-        classId: params.id,
-        authorId: session.user.id,
-        type: PostType.MATERIAL,
-        status: PostStatus.PUBLISHED,
-        title: drafts.material.title,
-        content: drafts.material.body,
-        aiGenerated: true,
-        publishedAt: new Date(),
-      },
+    const material = await tx.post.create({
+      data: { ...common, type: "MATERIAL", title: drafts.material.title, content: drafts.material.body },
     });
+    createdPostIds.push(material.id);
 
-    // Notify students of the new assignments.
-    const students = await prisma.classMembership.findMany({
-      where: { classId: params.id, role: ClassRole.STUDENT },
+    const students = await tx.classMembership.findMany({
+      where: { classId, role: ClassRole.STUDENT, muted: false, user: { suspended: false } },
       select: { userId: true },
     });
-    if (students.length && created.length) {
-      await notifyUsers(
-        students.map((s) => s.userId),
-        {
-          type: NotificationType.ASSIGNMENT_DUE,
-          title: `New classwork in your class`,
-          body: `${created.length} new assignment(s) published`,
-          link: `/class/${params.id}/classwork`,
-        }
-      );
+    const notice = {
+      type: NotificationType.ASSIGNMENT_DUE,
+      title: "New classwork in your class",
+      body: category.name,
+      link: "/class/" + classId + "/classwork",
+    };
+    if (students.length) {
+      await tx.notification.createMany({ data: students.map(({ userId }) => ({ userId, ...notice })) });
     }
-
-    const updated = await prisma.agentRun.update({
+    const published = await tx.agentRun.update({
       where: { id: run.id },
-      data: { status: "PUBLISHED" },
+      data: {
+        status: "PUBLISHED",
+        publication: {
+          version: version.toISOString(), approvedBy: user.id,
+          publishedAt: common.publishedAt.toISOString(), createdPostIds,
+        },
+      },
     });
-    return NextResponse.json({ run: updated, createdPostIds: created });
-  } catch (e) {
-    if (e instanceof z.ZodError) {
-      return NextResponse.json({ error: e.errors }, { status: 400 });
-    }
-    return NextResponse.json({ error: "Failed to publish" }, { status: 500 });
-  }
+    return {
+      response: NextResponse.json({ run: published, createdPostIds }),
+      notify: { ids: students.map((student) => student.userId), notice },
+    };
+  });
+  if (result.notify) await emailImmediateRecipients(result.notify.ids, result.notify.notice);
+  return result.response;
 }

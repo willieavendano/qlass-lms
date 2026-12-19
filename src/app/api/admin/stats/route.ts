@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireSession } from "@/lib/auth";
-import { isAdmin } from "@/lib/permissions";
+import { authErrorResponse, requireAdmin } from "@/lib/auth";
 
 export async function GET() {
-  const session = await requireSession();
-  if (!isAdmin(session.user.systemRole)) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  try {
+    await requireAdmin();
+  } catch (e) {
+    return authErrorResponse(e);
   }
   const [users, classes, posts, submissions] = await Promise.all([
     prisma.user.count(),

@@ -13,6 +13,7 @@ export type ResolvedAiConfig = {
   model: string;
   baseUrl: string | null;
   apiKey: string | null;
+  generation?: { maxRetries: number; abortSignal: AbortSignal; rejectRedirects: boolean };
 };
 
 type SettingShape = {
@@ -121,6 +122,9 @@ function buildModel(cfg: ResolvedAiConfig) {
         baseURL: cfg.baseUrl!,
         apiKey: cfg.apiKey ?? undefined,
         supportsStructuredOutputs: true,
+        ...(cfg.generation?.rejectRedirects
+          ? { fetch: (input, init) => fetch(input, { ...init, redirect: "error" }) }
+          : {}),
       })(cfg.model);
   }
 }
@@ -132,6 +136,12 @@ export async function generateStructured<T>(
   prompt: string
 ): Promise<T> {
   if (!cfg) throw new Error("AI is not configured for this user or instance.");
-  const { object } = await generateObject({ model: buildModel(cfg), schema, prompt });
+  const { object } = await generateObject({
+    model: buildModel(cfg),
+    schema,
+    prompt,
+    maxRetries: cfg.generation?.maxRetries,
+    abortSignal: cfg.generation?.abortSignal,
+  });
   return object;
 }

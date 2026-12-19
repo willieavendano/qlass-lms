@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 
 type User = {
@@ -25,15 +26,29 @@ export default function AdminPage() {
       .then((d) => setStats(d.stats ?? {}));
   }, []);
 
-  async function toggleSuspend(id: string, suspended: boolean) {
-    await fetch(`/api/admin/users/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ suspended: !suspended }),
-    });
-    setUsers((prev) =>
-      prev.map((u) => (u.id === id ? { ...u, suspended: !suspended } : u))
-    );
+  const { data: session } = useSession();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function updateAccount(user: User, change: Partial<Pick<User, "systemRole" | "suspended">>) {
+    const action = change.systemRole ? "Change role to " + change.systemRole : change.suspended ? "Suspend access" : "Restore access";
+    if (!window.confirm(action + " for " + user.email + "?")) return;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/users/" + user.id, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(change),
+      });
+      if (!res.ok) throw new Error();
+      const result = await res.json();
+      setUsers((current) => current.map((u) => u.id === user.id ? result.user : u));
+    } catch {
+      setError("Could not save this change. Refresh and try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -55,6 +70,7 @@ export default function AdminPage() {
         ))}
       </div>
 
+      {error && <p role="alert">{error}</p>}
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left dark:border-slate-800">
@@ -70,13 +86,26 @@ export default function AdminPage() {
             <tr key={u.id} className="border-b dark:border-slate-800">
               <td className="py-3">{u.name ?? "—"}</td>
               <td>{u.email}</td>
-              <td>{u.systemRole}</td>
+              <td>
+                <select
+                  aria-label={"Role for " + u.email}
+                  className="bg-transparent p-2"
+                  disabled={saving || u.id === session?.user.id}
+                  value={u.systemRole}
+                  onChange={(e) => updateAccount(u, { systemRole: e.target.value })}
+                >
+                  {["STUDENT", "GUARDIAN", "TEACHER", "ADMIN"].map((role) => (
+                    <option key={role}>{role}</option>
+                  ))}
+                </select>
+              </td>
               <td>{u.suspended ? "Suspended" : "Active"}</td>
               <td>
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => toggleSuspend(u.id, u.suspended)}
+                  disabled={saving || u.id === session?.user.id}
+                  onClick={() => updateAccount(u, { suspended: !u.suspended })}
                 >
                   {u.suspended ? "Restore" : "Suspend"}
                 </Button>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
+import { readReturnedGrade, returnedGradeSelect } from "@/lib/returned-grade";
 import { buildUserExport } from "@/lib/export";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 /** Downloads everything Qlass stores about the signed-in user as JSON. */
 export async function GET() {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const userId = session.user.id;
 
   const [user, memberships, posts, submissions, comments, notifications] =
@@ -51,7 +53,7 @@ export async function GET() {
           status: true,
           turnedInAt: true,
           assignment: { select: { post: { select: { title: true, classId: true } } } },
-          grade: { select: { points: true, maxPoints: true, feedback: true } },
+          grade: { select: returnedGradeSelect },
           attachments: { select: { fileName: true, mimeType: true, size: true } },
         },
       }),
@@ -76,11 +78,13 @@ export async function GET() {
       turnedInAt: s.turnedInAt,
       assignmentTitle: s.assignment.post.title,
       classId: s.assignment.post.classId,
-      grade: s.grade,
+      grade: readReturnedGrade(s.grade),
       attachments: s.attachments,
     })),
     comments,
-    notifications,
+    notifications: notifications.map((notification) =>
+      notification.type === "GRADE_POSTED" ? { ...notification, body: null } : notification
+    ),
   });
 
   return new NextResponse(JSON.stringify(doc, null, 2), {

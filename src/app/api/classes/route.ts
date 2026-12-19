@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ClassRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { isStaffRole, isTeacherRole } from "@/lib/permissions";
 import { requireSession } from "@/lib/auth";
 import { generateUniqueJoinCode } from "@/lib/utils";
 
@@ -14,6 +15,7 @@ const createSchema = z.object({
 
 export async function GET() {
   const session = await requireSession();
+  if (session instanceof Response) return session;
   const memberships = await prisma.classMembership.findMany({
     where: { userId: session.user.id },
     include: {
@@ -26,15 +28,25 @@ export async function GET() {
     orderBy: { joinedAt: "desc" },
   });
   const classes = memberships.map((m) => ({
-    ...m.class,
+    id: m.class.id,
+    name: m.class.name,
+    section: m.class.section,
+    description: m.class.description,
+    bannerColor: m.class.bannerColor,
+    archived: m.class.archived,
+    joinCode: isTeacherRole(m.role) ? m.class.joinCode : undefined,
     role: m.role,
-    memberCount: m.class._count.memberships,
+    memberCount: m.role === ClassRole.GUARDIAN ? undefined : m.class._count.memberships,
   }));
   return NextResponse.json({ classes });
 }
 
 export async function POST(req: Request) {
   const session = await requireSession();
+  if (session instanceof Response) return session;
+  if (!isStaffRole(session.user.systemRole)) {
+    return NextResponse.json({ error: "Staff access required" }, { status: 403 });
+  }
   try {
     const body = await req.json();
     const data = createSchema.parse(body);
