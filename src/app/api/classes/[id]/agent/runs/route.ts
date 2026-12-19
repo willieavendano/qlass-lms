@@ -6,12 +6,7 @@ import { requireSession } from "@/lib/auth";
 import { requireClassAccess } from "@/lib/permissions";
 import { loadAiConfig } from "@/lib/ai";
 import { buildInputSchema, unitDraftsSchema } from "@/lib/agent/schemas";
-import { planUnit, authorDrafts, reviewDrafts } from "@/lib/agent/unit-builder";
-import type { UnitReview } from "@/lib/agent/schemas";
-
-// The plan → author → review pipeline runs synchronously in this request.
-// Allow the full Vercel Functions window so slow BYOK models don't get cut off.
-export const maxDuration = 300;
+import { validateWorkerProvider } from "@/lib/agent/worker-policy";
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   const session = await requireSession();
@@ -50,78 +45,19 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       );
     }
 
+    const providerError = validateWorkerProvider(cfg);
+    if (providerError) return NextResponse.json({ error: providerError }, { status: 400 });
+
     const run = await prisma.agentRun.create({
       data: {
         classId: params.id,
         userId: session.user.id,
-        status: "PLANNING",
+        status: "PENDING",
         input,
         model: `${cfg.provider}:${cfg.model}`,
       },
     });
-
-    // Run the pipeline synchronously; persist progress on the run row.
-    try {
-      const memory = await prisma.courseMemory.findUnique({
-        where: { classId: params.id },
-      });
-      const outline = await planUnit(cfg, input);
-      await prisma.agentRun.update({
-        where: { id: run.id },
-        data: { status: "AUTHORING", outline },
-      });
-      const drafts = await authorDrafts(cfg, input, outline, memory?.summary);
-      await prisma.agentRun.update({
-        where: { id: run.id },
-        data: { status: "REVIEWING", drafts },
-      });
-
-      // Advisory AI reviewer — fail open so a reviewer error never blocks the
-      // teacher from reaching their drafts.
-      let review: UnitReview | null = null;
-      try {
-        review = await reviewDrafts(cfg, input, outline, drafts);
-      } catch (reviewError) {
-        console.error("[agent] reviewer pass failed (continuing):", reviewError);
-      }
-
-      const version = new Date();
-      const updated = await prisma.agentRun.update({
-        where: { id: run.id },
-        data: {
-          status: "REVIEW",
-          updatedAt: version,
-          ...(review ? { review } : {}),
-          revisions: { create: { version, editorId: session.user.id, drafts } },
-        },
-      });
-
-      // Update per-course memory so later runs have context.
-      await prisma.courseMemory.upsert({
-        where: { classId: params.id },
-        create: {
-          classId: params.id,
-          gradeLevel: input.gradeLevel,
-          standards: input.standards,
-          subject: input.topic,
-          summary: `Unit drafted: ${outline.title}. Objectives: ${outline.objectives.join("; ")}`,
-        },
-        update: {
-          summary: `Latest unit: ${outline.title}. Objectives: ${outline.objectives.join("; ")}`,
-        },
-      }).catch(() => console.error("[agent] Could not update course memory"));
-
-      return NextResponse.json({ run: updated }, { status: 201 });
-    } catch {
-      const failed = await prisma.agentRun.update({
-        where: { id: run.id },
-        data: {
-          status: "FAILED",
-          error: "Generation failed. Check your provider settings and try again.",
-        },
-      });
-      return NextResponse.json({ run: failed }, { status: 502 });
-    }
+    return NextResponse.json({ run }, { status: 202 });
   } catch (e) {
     if (e instanceof SyntaxError) return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
     if (e instanceof z.ZodError) {

@@ -40,6 +40,7 @@ type Review = {
   findings: { target: string; severity: "info" | "warn" | "fix"; issue: string; suggestion?: string }[];
 };
 type Run = {
+  kind: string;
   id: string;
   status: string;
   input?: { topic?: string } | null;
@@ -108,6 +109,13 @@ function errorText(body: Record<string, unknown>, fallback: string): string {
   if (run && typeof run.error === "string" && run.error) return run.error;
   return fallback;
 }
+
+const progress: Record<string, string> = {
+  PENDING: "Queued for generation",
+  PLANNING: "1 of 3 · Planning lessons",
+  AUTHORING: "2 of 3 · Writing assignments and materials",
+  REVIEWING: "3 of 3 · Checking drafts",
+};
 
 function StatusFlag({ status }: { status: string }) {
   if (status === "PUBLISHED") {
@@ -212,7 +220,71 @@ export function BuildWithAi({
     return () => window.removeEventListener("beforeunload", handler);
   }, [open, dirty]);
 
+  const activeId = open && view === "running" && run?.status !== "FAILED" ? run?.id : null;
+  useEffect(() => {
+    if (!activeId) return;
+    const controller = new AbortController();
+    let timer: number;
+    async function poll() {
+      try {
+        const res = await fetch(`${base}/${activeId}`, { signal: controller.signal, cache: "no-store" });
+        const next = (await readJson(res)).run as Run | undefined;
+        if (controller.signal.aborted) return;
+        if (!res.ok || !next) {
+          if (res.status >= 500) throw new Error();
+          setNotice({ kind: "error", text: "This build is no longer available." });
+          return;
+        }
+        setRun(next);
+        setNotice(null);
+        if (next.status === "REVIEW" || next.status === "PUBLISHED") {
+          const content = toDrafts(next.drafts);
+          if (!content) {
+            setNotice({ kind: "error", text: "The saved draft could not be read." });
+            return;
+          }
+          setDrafts(content);
+          setSavedJson(JSON.stringify(content));
+          setErrors({});
+          setView("editor");
+          return;
+        }
+        if (next.status === "FAILED") return;
+      } catch {
+        if (controller.signal.aborted) return;
+        setNotice({ kind: "error", text: "Connection lost. Checking again shortly…" });
+      }
+      timer = window.setTimeout(poll, 2500);
+    }
+    void poll();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [activeId, base]);
+
   if (!open) return null;
+
+  async function retryBuild() {
+    if (!run || busy) return;
+    setBusy("reloading");
+    setNotice(null);
+    try {
+      const res = await fetch(`${base}/${run.id}/retry`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      });
+      const body = await readJson(res);
+      if (!res.ok || !body.run) {
+        setNotice({ kind: "error", text: errorText(body, "Could not restart this build.") });
+        return;
+      }
+      setRun(body.run as Run);
+    } catch {
+      setNotice({ kind: "error", text: "Check Saved units before trying again." });
+    } finally {
+      setBusy(null);
+    }
+  }
 
   function resetReleaseConfirm() {
     setConfirming(false);
@@ -286,17 +358,12 @@ export function BuildWithAi({
       });
       const body = await readJson(res);
       const created = body.run as Run | undefined;
-      const createdDrafts = toDrafts(created?.drafts);
-      if (!res.ok || !created || !createdDrafts) {
+      if (!res.ok || !created) {
         setFormError(errorText(body, "The build failed. Nothing was posted to the class."));
         setView("generate");
         return;
       }
-      openEditor(created, createdDrafts, true);
-      setNotice({
-        kind: "ok",
-        text: "Drafts generated and saved as a hidden draft. Students cannot see them.",
-      });
+      setRun(created);
     } catch {
       setFormError(
         "The build did not finish. Check your connection, then look under Saved units before trying again."
@@ -435,13 +502,13 @@ export function BuildWithAi({
             </h3>
           </div>
           <div className="flex items-center gap-2">
-            {view !== "home" && view !== "running" && (
+            {view !== "home" && (view !== "running" || (run && !busy)) && (
               <Button type="button" size="sm" variant="outline" onClick={backToHome}>
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
                 Saved units
               </Button>
             )}
-            {view !== "running" && (
+            {(view !== "running" || (run && !busy)) && (
               <Button type="button" size="sm" variant="ghost" onClick={close}>
                 <X className="h-3.5 w-3.5" aria-hidden />
                 Close
@@ -528,10 +595,13 @@ export function BuildWithAi({
                     );
                     return (
                       <li key={r.id}>
-                        {reopenable && rDrafts ? (
+                        {reopenable || (r.kind === "UNIT_BUILD" && (progress[r.status] || r.status === "FAILED")) ? (
                           <button
                             type="button"
-                            onClick={() => openEditor(r, rDrafts, true)}
+                            onClick={() => {
+                              if (reopenable && rDrafts) openEditor(r, rDrafts, true);
+                              else { setRun(r); setView("running"); }
+                            }}
                             className="group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50/80 focus-visible:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600 dark:hover:bg-slate-800/40"
                           >
                             {body}
@@ -617,12 +687,25 @@ export function BuildWithAi({
         )}
 
         {view === "running" && (
-          <div role="status" className="flex items-start gap-3 text-sm text-slate-600 dark:text-slate-300">
-            <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden />
-            <p>
-              Planning the unit, drafting classwork and running a review pass. This can take a few
-              minutes — keep this tab open.
-            </p>
+          <div className="space-y-3 text-sm">
+            <div role="status" className="flex items-center gap-2 font-semibold">
+              {run?.status === "FAILED" ? (
+                <><AlertTriangle className="h-4 w-4" aria-hidden />Generation stopped</>
+              ) : (
+                <><Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  {run ? progress[run.status] : "Saving your request…"}</>
+              )}
+            </div>
+            {run && <p className="break-words">{runTitle(run)}</p>}
+            {run?.status === "FAILED" ? (
+              <>
+                <p>{run.error || "Try again from the last saved step."}</p>
+                <Button type="button" disabled={!!busy} onClick={retryBuild}>Retry from checkpoint</Button>
+              </>
+            ) : run && (
+              <p>You can close this panel and return to Saved units. Drafts stay hidden until you release them.</p>
+            )}
+            {notice && <p role="alert">{notice.text}</p>}
           </div>
         )}
 

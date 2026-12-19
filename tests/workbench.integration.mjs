@@ -3,6 +3,7 @@
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkWorker, mockProvider } from "./worker-flow.mjs";
 import { checkTeacherFlow } from "./teacher-flow.mjs";
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -12,7 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { PrismaClient } from "@prisma/client";
 import { encode } from "next-auth/jwt";
 
-test("teacher review → private save → release → submission → returned grade", { timeout: 60000 }, async (t) => {
+test("teacher review → private save → release → submission → returned grade", { timeout: 120000 }, async (t) => {
   assert.equal(process.env.QLASS_TEST_DATABASE, "1", "Use a disposable integration database");
   const url = new URL(process.env.DATABASE_URL);
   assert.ok(["localhost", "127.0.0.1"].includes(url.hostname));
@@ -24,8 +25,11 @@ test("teacher review → private save → release → submission → returned gr
   const id = randomUUID();
   const secret = randomUUID();
   const origin = "http://127.0.0.1:34817";
+  const provider = await mockProvider();
+  t.after(provider.stop);
   const server = spawn(process.execPath, [".next/standalone/server.js"], {
     env: {
+      ...provider.env,
       PATH: process.env.PATH, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
       PORT: "34817", NEXTAUTH_URL: origin, NEXTAUTH_SECRET: secret,
       DATABASE_URL: url.href, DIRECT_URL: url.href, STORAGE_PROVIDER: "local", UPLOAD_DIR: uploadDir,
@@ -146,6 +150,7 @@ test("teacher review → private save → release → submission → returned gr
   assert.equal((await visible()).points, 4);
   assert.equal(await notices("GRADE_POSTED"), 2);
   await checkTeacherFlow(origin, id, teacher.token, student.token);
+  await checkWorker({ db, teach, learn, builds, provider, url });
   const release = { updatedAt: hidden.post.updatedAt, publish: true };
   await learn(hiddenPath, "PATCH", release, 403);
   await teach(hiddenPath, "PATCH", release);

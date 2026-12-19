@@ -377,6 +377,9 @@ model AgentRun {
   revisions UnitRevision[]
   model     String?
   error     String?  @db.Text
+  leaseToken String?
+  leaseExpiresAt DateTime?
+  reviewCompleted Boolean @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -384,6 +387,8 @@ model AgentRun {
   user  User  @relation(fields: [userId], references: [id])
 
   @@index([classId])
+  @@index([kind, status, createdAt])
+  @@index([kind, status, leaseExpiresAt])
 }
 
 model UserAiSetting {
