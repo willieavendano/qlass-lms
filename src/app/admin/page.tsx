@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Button } from "@/components/ui/button";
@@ -57,6 +58,16 @@ export default function AdminPage() {
       <p className="text-slate-600 dark:text-slate-400 mb-8">
         System-wide management
       </p>
+
+      <Link
+        href="/admin/records"
+        className="mb-8 block rounded-xl border p-4 hover:border-teal-600 dark:border-slate-800"
+      >
+        <p className="font-semibold">Student &amp; staff records →</p>
+        <p className="text-sm text-slate-500">
+          School records with stable IDs, dated status history and an audit trail.
+        </p>
+      </Link>
 
       <div className="mb-8 grid gap-4 sm:grid-cols-4">
         {Object.entries(stats).map(([key, value]) => (
