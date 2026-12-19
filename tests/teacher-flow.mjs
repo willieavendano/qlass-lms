@@ -4,7 +4,8 @@ import { strict as assert } from "node:assert";
 export async function checkTeacherFlow(origin, classId, teacher, student) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on("pageerror", (err) => errors.push(err.message));
@@ -27,7 +28,19 @@ export async function checkTeacherFlow(origin, classId, teacher, student) {
     await button("Save hidden draft").click();
     await page.getByText(/Saved as a hidden draft/).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const printHref = await page.getByRole("link", { name: "Print lesson" }).getAttribute("href");
+    const packet = await page.context().newPage();
+    packet.setDefaultTimeout(5000);
+    await packet.goto(origin + printHref);
+    await packet.emulateMedia({ media: "print" });
+    await packet.getByText("Use a direction diagram.").waitFor();
+    assert.equal(await packet.getByRole("button", { name: /Save PDF/ }).count(), 0);
+    assert.ok((await packet.pdf({ format: "Letter" })).length > 1000);
     await openClasswork(student);
+    await packet.goto(origin + printHref);
+    await packet.getByText("Teacher access required").waitFor();
+    assert.equal(await packet.getByText("Use a direction diagram.").count(), 0);
+    await packet.close();
     await page.getByText("Track lab", { exact: true }).waitFor();
     assert.equal(await button("Unit Builder").count(), 0);
     assert.equal(await page.getByText("Measure radial acceleration").count(), 0);
