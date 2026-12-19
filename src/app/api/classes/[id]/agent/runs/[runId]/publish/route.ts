@@ -59,7 +59,7 @@ export async function POST(
       status: "PUBLISHED" as const,
       categoryId: category.id,
       publishedAt: new Date(),
-      aiGenerated: run.kind !== "MANUAL_UNIT",
+      aiGenerated: run.kind === "UNIT_BUILD",
     };
     const createdPostIds: string[] = [];
     for (const item of drafts.assignments) {
@@ -67,6 +67,7 @@ export async function POST(
       const post = await tx.post.create({
         data: {
           ...common, type: "ASSIGNMENT", title: item.title, points: item.points,
+          dueDate: item.dueDate ? new Date(item.dueDate) : null,
           assignment: { create: { instructions: item.instructions + "\n\nQuestions:\n" + questions } },
         },
       });

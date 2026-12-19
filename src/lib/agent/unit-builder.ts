@@ -2,7 +2,7 @@ import { generateStructured, type ResolvedAiConfig } from "@/lib/ai";
 import { DENIED_DOMAINS, OER_SOURCES } from "@/lib/oer";
 import {
   unitOutlineSchema,
-  unitDraftsSchema,
+  generatedDraftsSchema,
   unitReviewSchema,
   type BuildInput,
   type UnitOutline,
@@ -43,7 +43,7 @@ Each assignment: a clear title, student-facing instructions, a point value, and 
 The material: a title and a clear written explainer (plain text/markdown) students can read.
 When you reference outside resources, only suggest openly-licensed ones such as: ${SOURCE_HINT}.
 Do NOT reproduce copyrighted material (e.g. College Board / AP Classroom).`;
-  return generateStructured(cfg, unitDraftsSchema, prompt);
+  return generateStructured(cfg, generatedDraftsSchema, prompt);
 }
 
 /** Builds the reviewer prompt. Pure — exported for tests. */

@@ -164,6 +164,9 @@ export default function ClassworkPage({ params }: { params: { id: string } }) {
               <Sparkles className="h-4 w-4" aria-hidden />
               Unit Builder
             </Button>
+            <Button size="sm" variant="outline" asChild>
+              <Link href={`/class/${params.id}/curriculum`}>Import curriculum</Link>
+            </Button>
             <Button
               size="sm"
               variant="outline"

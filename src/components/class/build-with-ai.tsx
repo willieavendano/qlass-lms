@@ -167,6 +167,8 @@ export function BuildWithAi({
 
   const [view, setView] = useState<View>("home");
   const [runs, setRuns] = useState<Run[] | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingRuns, setLoadingRuns] = useState(false);
   const [runsError, setRunsError] = useState("");
   const [form, setForm] = useState({ topic: "", gradeLevel: "", standards: "", assignmentCount: 3 });
   const [formError, setFormError] = useState("");
@@ -186,18 +188,27 @@ export function BuildWithAi({
   const published = run?.status === "PUBLISHED";
   const dirty = drafts !== null && !published && JSON.stringify(drafts) !== savedJson;
 
-  const loadRuns = useCallback(async () => {
+  const loadRuns = useCallback(async (after?: string) => {
+    setLoadingRuns(true);
     setRunsError("");
     try {
-      const res = await fetch(base);
+      const res = await fetch(after ? base + "?cursor=" + encodeURIComponent(after) : base);
       const body = await readJson(res);
       if (!res.ok) {
         setRunsError(errorText(body, "Could not load saved units."));
         return;
       }
-      setRuns(Array.isArray(body.runs) ? (body.runs as Run[]) : []);
+      const page = Array.isArray(body.runs) ? (body.runs as Run[]) : [];
+      setRuns(previous => {
+        if (!after || !previous) return page;
+        const seen = new Set(previous.map(r => r.id));
+        return [...previous, ...page.filter(r => !seen.has(r.id))];
+      });
+      setCursor(typeof body.nextCursor === "string" ? body.nextCursor : null);
     } catch {
       setRunsError("Could not load saved units. Check your connection.");
+    } finally {
+      setLoadingRuns(false);
     }
   }, [base]);
 
@@ -550,7 +561,7 @@ export function BuildWithAi({
             <section aria-label="Saved units">
               <div className="mb-2 flex items-center justify-between gap-3">
                 <h4 className="font-display text-base font-semibold tracking-tight">Saved units</h4>
-                <Button type="button" size="sm" variant="ghost" onClick={loadRuns}>
+                <Button type="button" size="sm" variant="ghost" onClick={() => loadRuns()} disabled={loadingRuns}>
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden />
                   Refresh
                 </Button>
@@ -617,6 +628,12 @@ export function BuildWithAi({
                     );
                   })}
                 </ul>
+              )}
+              {!runsError && cursor && (
+                <Button className="mt-2" variant="outline" size="sm" type="button"
+                  disabled={loadingRuns} onClick={() => loadRuns(cursor)}>
+                  {loadingRuns ? "Loading…" : "Show older units"}
+                </Button>
               )}
             </section>
           </div>
@@ -721,7 +738,7 @@ export function BuildWithAi({
                 <span className="text-xs text-slate-500">· Last saved {formatWhen(run.updatedAt)}</span>
               )}
               {dirty && <Badge variant="accent">Unsaved changes</Badge>}
-              {(outline || review) && <Badge variant="outline">AI-generated — review before use</Badge>}
+              {run?.kind === "UNIT_BUILD" && (outline || review) && <Badge variant="outline">AI-generated — review before use</Badge>}
             </div>
 
             {published && (
@@ -779,7 +796,7 @@ export function BuildWithAi({
                     </div>
                   )}
                   <p className="text-xs text-slate-500">
-                    The outline is the AI&apos;s plan, for reference. Only the assignments and material
+                    The outline is for reference. Only the assignments and material
                     below are posted.
                   </p>
                 </div>
