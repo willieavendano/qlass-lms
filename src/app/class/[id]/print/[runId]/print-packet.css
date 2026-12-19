@@ -1,0 +1,128 @@
+/* Printable lesson packet styles — scoped to .lesson-packet-root so client
+   navigation away from this route never leaks print overrides into other pages. */
+
+@page {
+  size: letter portrait;
+  margin: 0.65in 0.7in 0.7in 0.7in;
+}
+
+/* Screen preview: crisp white paper sheet resting on Qlass's warm background,
+   regardless of light/dark UI theme so teachers preview exact print output. */
+.lesson-packet-sheet {
+  background-color: #ffffff;
+  color: #0f172a;
+  color-scheme: light;
+}
+
+.packet-student-line {
+  border-bottom: 1.25px solid #334155;
+  min-height: 1.5rem;
+}
+
+.packet-student-line-compact {
+  border-bottom: 1px solid #475569;
+  min-height: 1.2rem;
+}
+
+.packet-writing-line {
+  border-bottom: 1px solid #cbd5e1;
+  height: 1.9rem;
+}
+
+.packet-instructions-box {
+  border: 1px solid #cbd5e1;
+  border-left: 3px solid #0f766e;
+  background-color: #f8fafc;
+}
+
+.packet-score-box {
+  border: 1px solid #94a3b8;
+}
+
+@media print {
+  /* Force white paper, dark ink, and strip decorative Qlass atmosphere. */
+  html:has(.lesson-packet-root),
+  body:has(.lesson-packet-root) {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body:has(.lesson-packet-root)::before {
+    display: none !important;
+  }
+
+  /* Hide AppHeader, ClassBanner, ClassNav, and screen-only controls. */
+  body:has(.lesson-packet-root) > header,
+  body:has(.lesson-packet-root) > main > div > :not(:has(.lesson-packet-root)),
+  body:has(.lesson-packet-root) nav[aria-label="Class sections"],
+  .packet-no-print {
+    display: none !important;
+  }
+
+  /* Collapse ClassLayout container padding so printed content owns @page margins. */
+  body:has(.lesson-packet-root) > main,
+  body:has(.lesson-packet-root) > main > div,
+  body:has(.lesson-packet-root) > main > div > div,
+  body:has(.lesson-packet-root) > main > div > div > div {
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .lesson-packet-root {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .lesson-packet-sheet {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    font-size: 10.5pt;
+    line-height: 1.5;
+  }
+
+  /* Pagination hygiene */
+  .packet-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .packet-keep-together {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .packet-heading {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .lesson-packet-sheet p,
+  .lesson-packet-sheet li {
+    orphans: 3;
+    widows: 3;
+  }
+
+  /* Darker ink for borders so black-and-white printers & PDFs stay sharp. */
+  .packet-writing-line {
+    border-bottom: 1px solid #94a3b8 !important;
+    height: 0.29in;
+  }
+
+  .packet-instructions-box {
+    border-color: #94a3b8 !important;
+    border-left-color: #0f766e !important;
+    background-color: #f8fafc !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

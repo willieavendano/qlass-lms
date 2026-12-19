@@ -748,6 +748,24 @@ export function BuildWithAi({
               </p>
             )}
 
+            {run && !dirty && !busy && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button asChild size="sm" variant="outline">
+                    <a href={`/class/${classId}/print/${run.id}?version=${encodeURIComponent(run.updatedAt)}&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`} target="_blank" rel="noopener noreferrer">
+                      Print lesson
+                    </a>
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <a href={`${base}/${run.id}/openmaic?version=${encodeURIComponent(run.updatedAt)}`} download>
+                      Download for OpenMAIC
+                    </a>
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-500">The Markdown download stays on your device. Review the text before sharing it with a model.</p>
+              </div>
+            )}
+
             {outline && (
               <details className="group rounded-xl border border-slate-200 dark:border-slate-700">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm font-semibold hover:bg-slate-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 dark:hover:bg-slate-800/40 [&::-webkit-details-marker]:hidden">
