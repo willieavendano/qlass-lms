@@ -110,7 +110,8 @@ export async function putObject(
 }
 
 /** Readiness probe. Throws when the configured storage cannot be reached.
- *  Reads bucket metadata only; it never lists or touches stored files. */
+ *  Never lists or reads stored files. Hosted providers get one bucket metadata
+ *  request. The local provider creates UPLOAD_DIR if it is missing. */
 export async function checkStorage(): Promise<void> {
   if (provider === "s3") {
     try {

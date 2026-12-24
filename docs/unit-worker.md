@@ -30,8 +30,14 @@ finish before exit.
 off by default. A deployed trigger answers `{"processed":0,"skipped":"disabled"}`
 until `UNIT_WORKER_HTTP_ENABLED` is exactly `true`.
 
-To turn it on in Vercel, set `CRON_SECRET` and `UNIT_WORKER_HTTP_ENABLED=true` for
-production and redeploy. The schedule in `vercel.json` then calls it. Other hosts
+Set `CRON_SECRET` in every Vercel project that deploys this repository, even where the
+trigger stays off. The schedule always runs, and the secret is checked before the flag
+so that strangers cannot learn its state. Without the secret, each of the 72 daily
+calls fails with a 503.
+
+To turn it on in Vercel, also set `UNIT_WORKER_HTTP_ENABLED=true` for production and
+redeploy. If the project uses Deployment Protection, confirm that scheduled calls get
+through; Vercel's documentation does not say. The schedule in `vercel.json` then calls it. Other hosts
 can call it from any scheduler:
 
 ```sh
