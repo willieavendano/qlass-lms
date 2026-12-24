@@ -5,5 +5,12 @@
   "buildCommand": "test \"$VERCEL_ENV\" = production && npm run build && npx --no-install prisma migrate status",
   "crons": [
     { "path": "/api/cron/digest", "schedule": "0 11 * * *" }
-  ]
+  ],
+  "schedules": {
+    "unit-worker": {
+      "schedule": "*/20 * * * *",
+      "path": "/api/cron/unit-worker",
+      "requestMethod": "GET"
+    }
+  }
 }

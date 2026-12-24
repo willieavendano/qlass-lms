@@ -9,13 +9,28 @@ import { interruptedRuns, INTERRUPTED_UNIT_ERROR, nextUnitStep } from "./worker-
 
 const LEASE_MS = 5 * 60_000;
 const PROVIDER_TIMEOUT_MS = 2 * 60_000;
+// Time to save a result after the slowest allowed provider call.
+const SAVE_MARGIN_MS = 20_000;
 const GENERATION_ERROR = "Generation failed. Check your provider settings and retry.";
 const ACCESS_ERROR = "The run creator no longer has teacher access to this class.";
 
 class LeaseLost extends Error {}
 class RunError extends Error {}
+class OutOfTime extends Error {}
 
-export async function processNextUnitRun(): Promise<boolean> {
+/**
+ * Claims and processes at most one queued run. Returns false when there was
+ * nothing to claim.
+ *
+ * `deadline` (epoch ms) is for hosts that kill the process at a fixed time. No
+ * provider call starts unless it can time out and be saved before then.
+ * Otherwise the run goes back to the queue at its last checkpoint. Only calls
+ * that never started are deferred this way, so no paid call is repeated.
+ */
+export async function processNextUnitRun({ deadline = Infinity } = {}): Promise<boolean> {
+  const hasTimeForCall = () => deadline - Date.now() >= PROVIDER_TIMEOUT_MS + SAVE_MARGIN_MS;
+  if (!hasTimeForCall()) return false;
+
   const now = new Date();
   await prisma.agentRun.updateMany({
     where: { kind: "UNIT_BUILD", ...interruptedRuns(now) },
@@ -64,6 +79,7 @@ export async function processNextUnitRun(): Promise<boolean> {
     const input = buildInputSchema.parse(run.input);
     await checkpoint({});
     const config = async () => {
+      if (!hasTimeForCall()) throw new OutOfTime();
       const cfg = await loadAiConfig(run.userId);
       if (!cfg) throw new RunError("AI is not configured. Add a provider key in Settings and retry.");
       const error = validateWorkerProvider(cfg);
@@ -138,7 +154,12 @@ export async function processNextUnitRun(): Promise<boolean> {
       update: { summary: `Latest unit: ${outline.title}. Objectives: ${objectives}` },
     }).catch(() => console.error("[unit-worker] Could not update course memory"));
   } catch (error) {
-    if (!(error instanceof LeaseLost)) {
+    if (error instanceof OutOfTime) {
+      await prisma.agentRun.updateMany({
+        where: owned(),
+        data: { status: "PENDING", leaseToken: null, leaseExpiresAt: null },
+      });
+    } else if (!(error instanceof LeaseLost)) {
       await prisma.agentRun.updateMany({
         where: owned(),
         data: {

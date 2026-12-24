@@ -79,8 +79,8 @@ jobs:
       - name: Prisma migrate deploy (fresh PostgreSQL)
         run: npm run db:migrate:deploy
 
-      - name: Rehearse upgrade of private and returned grades
-        run: PGPASSWORD=qlass psql -X -q -h localhost -U qlass -d qlass_test -v ON_ERROR_STOP=1 -f tests/workbench-upgrade.sql
+      - name: Rehearse upgrade from the previous production release
+        run: node tests/upgrade-rehearsal.mjs
 
       - name: Create Prisma shadow database
         run: PGPASSWORD=qlass psql -h localhost -U qlass -d qlass_test -v ON_ERROR_STOP=1 -c "CREATE DATABASE qlass_shadow;"

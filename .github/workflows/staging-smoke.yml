@@ -1,0 +1,31 @@
+name: Staging smoke
+
+# Read-only checks against a deployed staging URL. Does nothing until both
+# repository secrets exist. Never point it at a site with real student data.
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SMOKE_URL: ${{ secrets.STAGING_SMOKE_URL }}
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.STAGING_PROTECTION_BYPASS }}
+    steps:
+      - name: Note when not configured
+        if: env.SMOKE_URL == '' || env.VERCEL_AUTOMATION_BYPASS_SECRET == ''
+        run: echo "::notice::Skipped. STAGING_SMOKE_URL and STAGING_PROTECTION_BYPASS are not both set."
+      - uses: actions/checkout@v4
+        if: env.SMOKE_URL != '' && env.VERCEL_AUTOMATION_BYPASS_SECRET != ''
+        with:
+          persist-credentials: false
+      - name: Smoke checks
+        if: env.SMOKE_URL != '' && env.VERCEL_AUTOMATION_BYPASS_SECRET != ''
+        run: node scripts/smoke.mjs

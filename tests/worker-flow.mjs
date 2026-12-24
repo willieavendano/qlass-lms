@@ -12,8 +12,10 @@ export async function mockProvider() {
       material: { title: "Graph", body: "Label axes" } },
     { summary: "OK", clarityScore: 4, gradeLevelFit: "on_level", sourceSafety: "pass", findings: [] },
   ];
+  let calls = 0;
   const service = createServer((req, res) => {
     req.resume();
+    calls += 1;
     const reply = replies.shift();
     res.setHeader("Content-Type", "application/json");
     if (!reply) {
@@ -31,6 +33,8 @@ export async function mockProvider() {
   const base = "http://127.0.0.1:" + service.address().port + "/v1";
   return {
     stop: () => service.close(),
+    queue: (...more) => replies.push(...more),
+    calls: () => calls,
     env: { AI_PROVIDER: "openai-compatible", AI_MODEL: "mock", AI_BASE_URL: base, UNIT_WORKER_ALLOWED_BASE_URLS: base },
   };
 }

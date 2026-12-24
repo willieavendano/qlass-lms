@@ -2,15 +2,15 @@
 
 Operator checklist to take Qlass from "live hackathon build" to "trustable for real student data" for the single-teacher pilot. Most steps here touch production infrastructure (Vercel, Supabase, Google Cloud, DNS) or the production database, so they are **run by the operator**, not automated.
 
-> **Sept 2026:** production moved from Railway to **Vercel + Supabase**. The Railway project is offline and no longer deploys; `railway.json` was removed. The Vercel project auto-deploys `main` and runs `prisma migrate deploy` in its build command (`vercel.json`).
+> **Sept 2026:** production moved from Railway to **Vercel + Supabase**. The Railway project is offline and no longer deploys; `railway.json` was removed. The Vercel project auto-deploys `main`. Since December 2026 the build only checks `prisma migrate status`; migrations are applied by hand. Follow the [release runbook](release-runbook.md) for every production release.
 
-Order matters: a database that was created by `db push` must be **baselined (step 1)** before the first Vercel deploy against it, because the build runs `prisma migrate deploy`. A fresh Supabase database needs no baseline — `migrate deploy` creates everything.
+Order matters: a database that was created by `db push` must be **baselined (step 1)** before migrations are applied to it. A fresh Supabase database needs no baseline — `migrate deploy` creates everything.
 
 ---
 
 ## 1. Prisma migration baseline (replaces `db push` in prod)
 
-The repo ships `prisma/migrations/0_init/` (baseline) plus `20260707000000_pilot_features` (`User.digestSentAt`, `AgentRun.review`), and the Vercel build runs `prisma migrate deploy`. Any database that already contains the tables (created by the old `db push`) must be **baselined** — told that `0_init` is already applied — *before* `migrate deploy` runs against it. If you skip this, `migrate deploy` will try to `CREATE TABLE` over existing tables and fail.
+The repo ships `prisma/migrations/0_init/` (baseline) plus `20260707000000_pilot_features` (`User.digestSentAt`, `AgentRun.review`) and later additions. Any database that already contains the tables (created by the old `db push`) must be **baselined** — told that `0_init` is already applied — *before* `migrate deploy` runs against it. If you skip this, `migrate deploy` will try to `CREATE TABLE` over existing tables and fail.
 
 ### 1a. Local dev DB (lunalabmini)
 ```bash
@@ -21,7 +21,7 @@ npx prisma migrate status   # expect: "Database schema is up to date!"
 ```
 
 ### 1b. Production DB (Supabase)
-A Supabase database provisioned fresh needs nothing: the first Vercel build applies `0_init` and every follow-up. If you ever restore an old `db push`-era dump into it, baseline first:
+A Supabase database provisioned fresh needs no baseline: the reviewed migration step applies `0_init` and every follow-up. If you ever restore an old `db push`-era dump into it, baseline first:
 ```bash
 # Use the DIRECT (non-pooled) Supabase URL for both vars, ONE command only.
 DATABASE_URL="<direct-url>" DIRECT_URL="<direct-url>" npx prisma migrate resolve --applied 0_init
@@ -29,7 +29,7 @@ DATABASE_URL="<direct-url>" DIRECT_URL="<direct-url>" npx prisma migrate status 
 ```
 
 ### Future schema changes
-`npx prisma migrate dev --name <change>` locally → commit the new folder under `prisma/migrations/` → merge to `main`. Vercel applies it automatically via `migrate deploy` during the build. Stop using `db push` for anything production-facing.
+`npx prisma migrate dev --name <change>` locally → commit the new folder under `prisma/migrations/` → merge to `main`. Then apply it with the [release runbook](release-runbook.md); the build refuses to deploy while a migration is pending. Stop using `db push` for anything production-facing.
 
 ---
 
@@ -87,7 +87,7 @@ Pilot success bar = "two weeks, no data loss." Backups are mandatory.
 
 ## Verification
 
-- **Migrations:** `prisma migrate status` reports up to date on both local and prod; a deploy runs `migrate deploy` with no `CREATE TABLE` errors.
+- **Migrations:** `prisma migrate status` reports up to date on both local and prod; the release migration job finishes with no `CREATE TABLE` errors.
 - **Storage:** redeploy, then confirm a previously-uploaded file still downloads and an imported Drive attachment opens.
 - **Backups:** a real restore into a scratch DB lets you log in and read data.
 - **Domain/auth:** Google + credentials login both work on the app domain with no NextAuth URL-mismatch error.
@@ -96,5 +96,5 @@ Pilot success bar = "two weeks, no data loss." Backups are mandatory.
 
 ## What's automated vs. operator-run
 
-- **Already in code:** `prisma/migrations/`, `migration_lock.toml`, `vercel.json` (build runs `migrate deploy`, daily digest cron).
+- **Already in code:** `prisma/migrations/`, `migration_lock.toml`, `vercel.json` (build checks `migrate status`, daily digest cron, unit-worker schedule).
 - **Operator-run (above):** Supabase bucket, backups, DNS + `NEXTAUTH_URL`, Google OAuth redirect URI, secret rotation.
