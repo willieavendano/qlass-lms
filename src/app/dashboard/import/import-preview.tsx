@@ -35,6 +35,16 @@ export function ImportPreview({ courses }: { courses: CoursePreview[] }) {
               ) : (
                 <CountTable counts={course.counts} done={false} />
               )}
+              {course.newTeachers.length > 0 && (
+                <div className="text-sm text-slate-700 dark:text-slate-300">
+                  <p className="font-medium">Will get teacher access to this class:</p>
+                  <ul className="mt-1 list-disc break-words pl-5">
+                    {course.newTeachers.map((teacher) => (
+                      <li key={teacher}>{teacher}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {course.warnings.map((warning) => (
                 <p key={warning} className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />

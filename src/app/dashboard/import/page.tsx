@@ -161,7 +161,7 @@ export default function ImportPage() {
 
   async function runImport() {
     const data = await request<{ run: ImportLog }>("import", "/import", {
-      courses: importable.map((c) => ({ courseId: c.courseId, name: c.name.slice(0, 200), token: c.token })),
+      courses: importable.map((c) => ({ courseId: c.courseId, name: c.name, token: c.token })),
       options,
     });
     loadHistory();

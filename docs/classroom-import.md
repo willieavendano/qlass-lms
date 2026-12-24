@@ -15,7 +15,7 @@ Teachers and admins can copy their own Google Classroom courses into Qlass from
   import is blocked until they add you to the class as a teacher.
 
 New students and co-teachers from the Google roster are added to the class. The
-preview counts them before you confirm.
+preview counts them, and names every co-teacher about to get teacher access.
 
 ## What a re-run does
 
@@ -28,13 +28,28 @@ Items are matched by their Google id, never by title.
 | Released post | Left alone, and no files are added to it |
 | Class name, section, description, topic names | Left alone |
 | Person, or their role in the class | Left alone |
+| Submission on a released assignment, with its grade and files | Left alone |
 | Submission typed, graded or returned in Qlass | Left alone |
-| Submission not yet graded, changed in Classroom | Updated |
+| Ungraded submission on a hidden draft, changed in Classroom | Updated |
 | Grade | Left alone |
 | File | Left alone |
 
-People are matched by Google id, then by email. A new account is always created
-with the Student system role; staff access needs an admin.
+A new account is always created with the Student system role; staff access needs
+an admin.
+
+### Matching people to accounts
+
+Sign-up does not verify email addresses, so a matching address is not proof of
+who someone is. The import uses an existing account only if:
+
+- the person has signed in to Qlass with that same Google account, or
+- it is a placeholder an earlier import created and nobody has claimed.
+
+Anyone else is reported as a failed item, for students as well as co-teachers,
+because a student account would receive that student's work and grades. The
+preview names them. Once they sign in to Qlass with Google, **Retry failed
+items** adds them along with their work. Colleagues already in the class keep
+their access and are left alone.
 
 ## Preview and confirm
 
@@ -53,11 +68,13 @@ Admins see their own imports, not other people's.
 **Retry failed items** starts a new import:
 
 - A course where some items failed: only those items are attempted.
-- A course that failed or was interrupted: the course is imported again without
-  another preview. Finished items are skipped.
+- A course that failed before its class was created: imported only if it still
+  matches what you previewed. Otherwise it asks for a new preview.
+- A course that was interrupted after that: imported again without another
+  preview. Finished items are skipped.
 
 Retry failed files *before* releasing an assignment. Files are never added to a
-post students can already see.
+post students can already see, or to existing student work on it.
 
 An import with no progress for 10 minutes is marked as interrupted the next time
 anyone opens or starts an import. Only one import per course runs at a time.
@@ -92,11 +109,25 @@ Set `CLASSROOM_DEMO_MODE=true`. The sample courses use the same preview, import
 and log code as Google courses. Sample courses have fixed ids, so only the first
 teacher to import one on a server owns it.
 
+## Check once after upgrading
+
+The importer before this version had bugs whose effects are not undone:
+
+- **Extra owners or teachers.** A second teacher who imported the same course
+  became an `OWNER` of the first teacher's class. Someone who registered with a
+  co-teacher's email address may have been given `TEACHER`. Review the owners
+  and teachers of every class with a `googleCourseId`.
+- **Released work.** Posts, and grades already returned in Classroom, were
+  visible to students straight away. Review them in the same classes.
+
 ## Known limits
 
 - Imports run inside the request, up to 300 seconds on Vercel. A very large
   course may be interrupted and need a retry.
-- Posts and grades released by the importer before this version stay released.
+- Someone whose Qlass account was deleted, but who is still on the Google roster,
+  is added again by the next import.
+- Not tested against real Google. In particular, if Google leaves out the time
+  for a deadline at exactly midnight UTC, it is read as 23:59 that day.
 - Assignment and stream pages do not list attached files yet.
 - Files over 50 MB, extra links beyond one link and one video per post, and
   Google Forms responses are not copied.

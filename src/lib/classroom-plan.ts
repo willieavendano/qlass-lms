@@ -8,11 +8,14 @@
  *  - Anything students can already see, or that was worked on in Qlass, is
  *    left alone: released posts, graded or locally edited submissions, grades,
  *    class details, topic names, and every existing person and class role.
+ *  - An account someone else could have registered under a person's email is
+ *    not that person. See matchPerson.
  */
-import { ClassRole, PostStatus, SubmissionStatus } from "@prisma/client";
+import { ClassRole, PostStatus, SubmissionStatus, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { hashOf } from "@/lib/curriculum-placement";
 import { isTeacherRole } from "@/lib/permissions";
+import { truncateText } from "@/lib/upload-access";
 import {
   emptyImportCounts,
   type CountKind,
@@ -42,21 +45,90 @@ const submissionSelect = {
   attachments: { select: { driveFileId: true } },
 } as const;
 
+export type RosterAccount = {
+  id: string;
+  email: string;
+  googleUserId: string | null;
+  /** Google accounts this person has signed in with. */
+  googleLogins: string[];
+  /** No password and no sign-in: a placeholder an earlier import created. */
+  unclaimed: boolean;
+};
+
+export async function loadAccounts(
+  client: Prisma.TransactionClient,
+  googleIds: string[],
+  emails: string[]
+): Promise<RosterAccount[]> {
+  const rows = await client.user.findMany({
+    where: {
+      OR: [
+        { googleUserId: { in: googleIds } },
+        { email: { in: emails } },
+        { accounts: { some: { provider: "google", providerAccountId: { in: googleIds } } } },
+      ],
+    },
+    select: {
+      id: true,
+      email: true,
+      googleUserId: true,
+      passwordHash: true,
+      accounts: { select: { provider: true, providerAccountId: true } },
+    },
+  });
+  return rows.map(({ passwordHash, accounts, ...user }) => ({
+    ...user,
+    googleLogins: accounts.filter((a) => a.provider === "google").map((a) => a.providerAccountId),
+    unclaimed: passwordHash === null && accounts.length === 0,
+  }));
+}
+
+export const UNVERIFIED_REASON =
+  "A Qlass account already uses this person's email, but nothing shows it is theirs. Ask them to sign in to Qlass with Google, then retry. The course preview shows who this is.";
+export const MISMATCH_REASON =
+  "This person's email belongs to a Qlass account with a different Google account. Ask an admin to correct the account's email, then retry. The course preview shows who this is.";
+
+/**
+ * Find the account that is certainly this person. Sign-up does not verify
+ * email addresses, so an address alone proves nothing, and neither does a
+ * Google id an earlier import saved because the address matched. Proof is
+ * having signed in with that Google account. A placeholder nobody has claimed
+ * is safe too: it has no password, and only a Google sign-in can claim it.
+ */
+export function matchPerson(
+  person: { googleUserId: string | null; email: string | null },
+  accounts: RosterAccount[]
+): { userId: string | null; problem: string | null } {
+  const { googleUserId, email } = person;
+  const found = (account: RosterAccount) => ({ userId: account.id, problem: null });
+  const signedIn = accounts.find((a) => googleUserId !== null && a.googleLogins.includes(googleUserId));
+  if (signedIn) return found(signedIn);
+  const placeholder = accounts.find((a) => googleUserId !== null && a.googleUserId === googleUserId && a.unclaimed);
+  if (placeholder) return found(placeholder);
+  const holder = accounts.find((a) => email !== null && a.email.toLowerCase() === email);
+  if (!holder) return { userId: null, problem: null };
+  const others = [...holder.googleLogins, holder.unclaimed ? holder.googleUserId : null];
+  if (googleUserId && others.some((id) => id !== null && id !== googleUserId)) {
+    return { userId: null, problem: MISMATCH_REASON };
+  }
+  return holder.unclaimed ? found(holder) : { userId: null, problem: UNVERIFIED_REASON };
+}
+
 async function loadExisting(userId: string, snapshot: CourseSnapshot) {
   const klass = await prisma.class.findUnique({
     where: { googleCourseId: snapshot.id },
     select: {
       id: true,
       categories: { select: { id: true, googleTopicId: true } },
-      memberships: { select: { userId: true, role: true, user: { select: { googleUserId: true } } } },
+      memberships: { select: { userId: true, role: true } },
     },
   });
-  const googleIds = snapshot.people.flatMap((p) => p.googleUserId ?? []);
+  const googleIds = [
+    ...snapshot.people.flatMap((p) => p.googleUserId ?? []),
+    ...snapshot.work.flatMap((w) => w.submissions.map((s) => s.googleUserId)),
+  ];
   const emails = snapshot.people.flatMap((p) => p.email ?? []);
-  const users = await prisma.user.findMany({
-    where: { OR: [{ googleUserId: { in: googleIds } }, { email: { in: emails } }] },
-    select: { id: true, email: true, googleUserId: true },
-  });
+  const users = await loadAccounts(prisma, Array.from(new Set(googleIds)), emails);
   // Looked up by Google id alone: a match in another class must be noticed.
   const posts = await prisma.post.findMany({
     where: {
@@ -93,7 +165,13 @@ export type ExistingSubmission = Omit<
 >;
 
 export type PlannedFile = { file: SnapshotFile; action: Action; reason: string | null };
-export type PlannedPerson = { person: SnapshotPerson; action: Action; userId: string | null };
+export type PlannedPerson = {
+  person: SnapshotPerson;
+  action: Action;
+  userId: string | null;
+  /** Why this person cannot be added, if they cannot. */
+  problem: string | null;
+};
 export type PlannedSubmission = {
   submission: SnapshotSubmission;
   action: Action;
@@ -123,7 +201,10 @@ export type CoursePlan = {
   people: PlannedPerson[];
   work: PlannedWork[];
   announcements: PlannedAnnouncement[];
+  /** Google id -> account, for students whose work can be imported. */
+  students: Map<string, string | null>;
   counts: ImportCounts;
+  newTeachers: string[];
   warnings: string[];
   token: string;
 };
@@ -133,7 +214,7 @@ export const BLOCKED_REASON =
 export const RELEASED_FILE_REASON = "Already released to students, so no files were added.";
 
 export function announcementTitle(text: string): string {
-  return text.trim().slice(0, 80) || "Announcement";
+  return truncateText(text.trim(), 80) || "Announcement";
 }
 
 const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? null) === (b ?? null);
@@ -143,7 +224,8 @@ const sameTime = (a: Date | null, b: string | null) => (a?.getTime() ?? null) ==
 export function decideSubmission(
   existing: ExistingSubmission | null,
   incoming: SnapshotSubmission,
-  importGrades: boolean
+  importGrades: boolean,
+  released: boolean
 ) {
   const grade = importGrades ? incoming.grade : null;
   const status =
@@ -156,8 +238,14 @@ export function decideSubmission(
   if (!existing) {
     return { ...skipped, grade, action: "create" as Action, gradeAction: grade === null ? null : ("create" as Action) };
   }
+  // Students can act on a released assignment, and handing in a file or taking
+  // work back leaves no other mark, so existing work there is never touched.
   // Work done in Qlass wins over Classroom.
-  const local = existing.googleSubmissionId !== incoming.id || existing.textResponse !== null || existing.linkUrl !== null;
+  const local =
+    released ||
+    existing.googleSubmissionId !== incoming.id ||
+    existing.textResponse !== null ||
+    existing.linkUrl !== null;
   const graded =
     existing.grade !== null ||
     existing.status === SubmissionStatus.GRADED ||
@@ -220,32 +308,40 @@ export function planCourse(snapshot: CourseSnapshot, existing: Existing, options
   });
   const knownTopics = new Set(snapshot.topics.map((t) => t.id));
 
-  // --- People. The Google id is the stable key; email is the fallback. ---
-  const byGoogleId = new Map(existing.users.flatMap((u) => (u.googleUserId ? [[u.googleUserId, u.id] as const] : [])));
-  const byEmail = new Map(existing.users.map((u) => [u.email.toLowerCase(), u.id]));
+  // --- People ---
   const seen = new Set<string>();
-  // Google id -> may this student's work be imported?
-  const students = new Set<string>();
-  for (const member of klass?.memberships ?? []) {
-    if (member.role === ClassRole.STUDENT && member.user.googleUserId) students.add(member.user.googleUserId);
-  }
+  // Google id -> account (null: created by this import) whose work may come over.
+  const students = new Map<string, string | null>();
   const people: PlannedPerson[] = [];
+  const newTeachers: string[] = [];
+  const problems: string[] = [];
   let withoutEmail = 0;
   for (const person of snapshot.people) {
     const key = person.googleUserId ?? person.email;
-    if (!key || seen.has(key) || (person.googleUserId && person.googleUserId === snapshot.selfGoogleId)) continue;
+    if (!key || seen.has(key)) continue;
     seen.add(key);
-    const found =
-      (person.googleUserId && byGoogleId.get(person.googleUserId)) || (person.email && byEmail.get(person.email)) || null;
-    if (found === userId) continue;
-    const role = found ? roles.get(found) : undefined;
-    const reachable = found !== null || person.email !== null;
+    const match = matchPerson(person, existing.users);
+    if (match.userId === userId || (person.googleUserId && person.googleUserId === snapshot.selfGoogleId)) continue;
+    const kind = person.role === "TEACHER" ? "teachers" : "students";
+    const label = `${person.name ?? "Someone"}${person.email ? ` (${person.email})` : ""}`;
+    // A colleague who is already in the class gains nothing, so needs no proof.
+    const holder = existing.users.find((u) => person.email !== null && u.email.toLowerCase() === person.email);
+    const enrolled = holder !== undefined && roles.has(holder.id);
+    if (match.problem && !(person.role === "TEACHER" && enrolled)) {
+      people.push({ person, action: "skip", ...match });
+      counts[kind].failed += 1;
+      problems.push(label);
+      continue;
+    }
+    const role = match.userId ? roles.get(match.userId) : undefined;
+    const reachable = match.userId !== null || person.email !== null;
     if (!reachable) withoutEmail += 1;
-    const action: Action = role || !reachable ? "skip" : "create";
-    people.push({ person, action, userId: found });
-    add(person.role === "TEACHER" ? "teachers" : "students", action);
+    const action: Action = role || match.problem || !reachable ? "skip" : "create";
+    people.push({ person, action, userId: match.userId, problem: null });
+    add(kind, action);
+    if (action === "create" && person.role === "TEACHER") newTeachers.push(label);
     if (person.googleUserId && person.role === "STUDENT" && reachable && (!role || role === ClassRole.STUDENT)) {
-      students.add(person.googleUserId);
+      students.set(person.googleUserId, match.userId);
     }
   }
   if (withoutEmail) {
@@ -253,8 +349,19 @@ export function planCourse(snapshot: CourseSnapshot, existing: Existing, options
       `Google did not share an email address for ${withoutEmail} ${withoutEmail === 1 ? "person" : "people"}, so they will be left out.`
     );
   }
-
-  const personIds = new Map(people.map((p) => [p.person.googleUserId, p.userId]));
+  if (problems.length) {
+    const shown = problems.slice(0, 5).join(", ") + (problems.length > 5 ? ` and ${problems.length - 5} more` : "");
+    warnings.push(
+      `Qlass cannot confirm these accounts, so they and their work will be left out until they sign in to Qlass with Google: ${shown}.`
+    );
+  }
+  // With the roster switched off, work can still go to students already here.
+  const refused = new Set(people.flatMap((p) => (p.problem && p.person.googleUserId) || []));
+  for (const { googleUserId } of snapshot.work.flatMap((w) => w.submissions)) {
+    if (students.has(googleUserId) || refused.has(googleUserId)) continue;
+    const { userId: member } = matchPerson({ googleUserId, email: null }, existing.users);
+    if (member && roles.get(member) === ClassRole.STUDENT) students.set(googleUserId, member);
+  }
 
   // --- Coursework, with its files, submissions and grades. ---
   const workPosts = new Map(existing.posts.map((p) => [p.googleCourseWorkId, p]));
@@ -294,18 +401,19 @@ export function planCourse(snapshot: CourseSnapshot, existing: Existing, options
       const hasGrade = options.importGrades && submission.grade !== null;
       if (!submission.turnedIn && !hasGrade && !submission.files.length) return [];
       if (!students.has(submission.googleUserId)) {
-        notOnRoster += 1;
+        // People who could not be confirmed have their own warning.
+        if (!refused.has(submission.googleUserId)) notOnRoster += 1;
         return [];
       }
-      const studentId = personIds.get(submission.googleUserId) ?? byGoogleId.get(submission.googleUserId);
+      const studentId = students.get(submission.googleUserId);
       const row = (studentId && priorByStudent.get(studentId)) || prior.get(submission.id) || null;
-      const decision = decideSubmission(row, submission, options.importGrades);
+      const decision = decideSubmission(row, submission, options.importGrades, released);
       const local = row !== null && row.googleSubmissionId !== submission.id;
       const subFiles = planFiles(
         submission.files,
         row?.attachments ?? [],
         options.importAttachments,
-        local ? "The student already has work for this in Qlass." : null
+        local ? "The student already has work for this in Qlass." : row && released ? RELEASED_FILE_REASON : null
       );
       add("submissions", decision.action);
       if (decision.gradeAction) add("grades", decision.gradeAction);
@@ -375,7 +483,8 @@ export function planCourse(snapshot: CourseSnapshot, existing: Existing, options
     blocked,
     course: [snapshot.id, snapshot.name, snapshot.section, snapshot.description],
     topics,
-    people: people.map((p) => [p.person.googleUserId, p.person.email, p.person.role, p.action, p.userId]),
+    // Not the account id: another course in the same import may create it first.
+    people: people.map((p) => [p.person.googleUserId, p.person.email, p.person.role, p.action, p.problem]),
     work: work.map(({ work: item, action, postId, files }) => [
       { ...item, submissions: undefined, submissionsError: undefined },
       action,
@@ -385,7 +494,9 @@ export function planCourse(snapshot: CourseSnapshot, existing: Existing, options
     announcements: announcements.map((a) => [a.announcement, a.action, a.postId, a.files.map(fileKey)]),
   });
 
-  return { snapshot, classId, blocked, topics, people, work, announcements, counts, warnings, token };
+  return {
+    snapshot, classId, blocked, topics, people, students, work, announcements, counts, newTeachers, warnings, token,
+  };
 }
 
 export async function buildPlan(userId: string, snapshot: CourseSnapshot, options: ImportOptions): Promise<CoursePlan> {

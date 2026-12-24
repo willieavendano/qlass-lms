@@ -15,6 +15,8 @@ import {
   announcementTitle,
   buildPlan,
   decideSubmission,
+  loadAccounts,
+  matchPerson,
   RELEASED_FILE_REASON,
   type CoursePlan,
   type PlannedFile,
@@ -27,6 +29,7 @@ import {
   ImportFailure,
   SAVE_REASON,
   type ClassroomSource,
+  type CourseSnapshot,
 } from "@/lib/classroom-source";
 import {
   DEFAULT_OPTIONS,
@@ -48,7 +51,7 @@ import { requireTeacherInClass } from "@/lib/permissions";
 import { hashOf } from "@/lib/curriculum-placement";
 import { putObject } from "@/lib/storage";
 import { withSubmissionTransaction } from "@/lib/submission-transaction";
-import { sanitizeUploadFileName } from "@/lib/upload-access";
+import { sanitizeUploadFileName, truncateText } from "@/lib/upload-access";
 import { generateUniqueJoinCode } from "@/lib/utils";
 
 export const importOptionsSchema = z
@@ -67,6 +70,7 @@ const STALE_REASON = "This course changed after the preview, so nothing was writ
 const BUSY_REASON = "Another import of this course is still running. Try again when it finishes.";
 const INTERRUPTED_REASON = "The import was interrupted before this finished. Retry to pick up where it stopped.";
 const SETTLED_REASON = "Nothing left to do. It is already in Qlass, was released, or is no longer in Google Classroom.";
+const UNLOGGED_REASON = "Some items failed and could not be listed here. Retry to go through the course again.";
 const CLASS_GONE_REASON = "The imported class no longer exists in Qlass.";
 
 /** Longer than any single step, including a 50 MB download. */
@@ -90,6 +94,20 @@ export async function getSource(userId: string): Promise<ClassroomSource> {
   return isDemoMode() ? demoSource : googleSource(userId);
 }
 
+/**
+ * PostgreSQL cannot store NUL or half an emoji. Google text may hold either,
+ * so it is cleaned once, before anything is compared or saved.
+ */
+const HALF_CHARACTER = new RegExp("\\p{Surrogate}", "gu");
+function cleanText(text: string): string {
+  return text.replace(/\u0000/g, "").replace(HALF_CHARACTER, "\uFFFD");
+}
+
+async function readCourse(source: ClassroomSource, courseId: string, options: ImportOptions): Promise<CourseSnapshot> {
+  const snapshot = await source.snapshot(courseId, options);
+  return JSON.parse(JSON.stringify(snapshot), (_key, value) => (typeof value === "string" ? cleanText(value) : value));
+}
+
 function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
@@ -108,7 +126,7 @@ export async function previewImport(
   const previews: CoursePreview[] = [];
   for (const courseId of courseIds) {
     try {
-      const plan = await buildPlan(userId, await source.snapshot(courseId, options), options);
+      const plan = await buildPlan(userId, await readCourse(source, courseId, options), options);
       previews.push({
         courseId,
         name: plan.snapshot.name,
@@ -116,6 +134,7 @@ export async function previewImport(
         action: plan.blocked ? "blocked" : plan.classId ? "update" : "create",
         classId: plan.blocked ? null : plan.classId,
         counts: plan.blocked ? emptyImportCounts() : plan.counts,
+        newTeachers: plan.blocked ? [] : plan.newTeachers,
         warnings: plan.blocked ? [] : plan.warnings,
         reason: plan.blocked,
         token: plan.blocked ? null : plan.token,
@@ -129,6 +148,7 @@ export async function previewImport(
         action: "unreadable",
         classId: null,
         counts: emptyImportCounts(),
+        newTeachers: [],
         warnings: [],
         reason: describeFailure(error),
         token: null,
@@ -145,14 +165,19 @@ export async function previewImport(
 type ItemRef = { kind: ItemKind; googleId: string; parentId?: string; label: string };
 type Written = "created" | "updated" | "skipped";
 
+/** Never an email address: the log holds no student details. */
+const personKey = (person: { googleUserId: string | null; email: string | null }) =>
+  person.googleUserId ?? hashOf(person.email);
 const refKey = (ref: Pick<ItemRef, "kind" | "googleId" | "parentId">) =>
   `${ref.kind}|${ref.parentId ?? ""}|${ref.googleId}`;
-const quoted = (title: string) => `“${title.length > 100 ? title.slice(0, 99) + "…" : title}”`;
+const quoted = (title: string) => `“${title.length > 100 ? truncateText(title, 99) + "…" : title}”`;
 
 /** Counts outcomes and saves the ones worth keeping: files and failures. */
 class Recorder {
   readonly counts: ImportCounts = emptyImportCounts();
   failures = 0;
+  /** A failure is missing from the log, so only a full retry can find it. */
+  incomplete = false;
   private skippedFiles: Prisma.ClassroomImportItemCreateManyInput[] = [];
 
   constructor(
@@ -177,11 +202,17 @@ class Recorder {
       this.skippedFiles.push({ ...key, label: ref.label, outcome, reason });
       return;
     }
-    await prisma.classroomImportItem.upsert({
-      where: { courseId_kind_parentId_googleId: key },
-      create: { ...key, label: ref.label, outcome, reason },
-      update: { outcome, reason },
-    });
+    try {
+      await prisma.classroomImportItem.upsert({
+        where: { courseId_kind_parentId_googleId: key },
+        create: { ...key, label: ref.label, outcome, reason },
+        update: { outcome, reason },
+      });
+    } catch (error) {
+      // The log describes the import. It must never be what stops it.
+      if (outcome === "FAILED") this.incomplete = true;
+      console.error("[classroom-import] log write failed:", error instanceof Error ? error.name : "unknown error");
+    }
   }
 
   async fail(ref: ItemRef, kind: CountKind, reason: string) {
@@ -254,16 +285,22 @@ async function writeClass(userId: string, plan: CoursePlan, recorder: Recorder):
   return classId;
 }
 
-async function writePeople(classId: string, plan: CoursePlan, recorder: Recorder) {
-  for (const { person, action } of plan.people) {
+/** Returns the account behind each Google id whose work may be imported. */
+async function writePeople(classId: string, plan: CoursePlan, recorder: Recorder): Promise<Map<string, string>> {
+  const students = new Map<string, string>();
+  plan.students.forEach((id, googleUserId) => id && students.set(googleUserId, id));
+  for (const { person, action, problem } of plan.people) {
     const kind = person.role === "TEACHER" ? "teachers" : "students";
     const ref: ItemRef = {
       kind: "PERSON",
-      // Never an email address: the log holds no student details.
-      googleId: person.googleUserId ?? hashOf(person.email),
+      googleId: personKey(person),
       label: person.role === "TEACHER" ? "A teacher on the roster" : "A student on the roster",
     };
     if (!recorder.inScope(ref)) continue;
+    if (problem) {
+      await recorder.fail(ref, kind, problem);
+      continue;
+    }
     if (action === "skip") {
       recorder.count(kind, "skipped");
       continue;
@@ -271,32 +308,33 @@ async function writePeople(classId: string, plan: CoursePlan, recorder: Recorder
     const added = await recorder.attempt(ref, kind, () =>
       prisma.$transaction(async (tx) => {
         const { googleUserId, email, name, image } = person;
-        const select = { id: true, googleUserId: true } as const;
-        const known =
-          (googleUserId && (await tx.user.findUnique({ where: { googleUserId }, select }))) ||
-          (email && (await tx.user.findUnique({ where: { email }, select }))) ||
-          null;
+        // Matched again here: an account may have appeared since the plan.
+        const accounts = await loadAccounts(tx, googleUserId ? [googleUserId] : [], email ? [email] : []);
+        const match = matchPerson(person, accounts);
+        if (match.problem) throw new ImportFailure(match.problem);
+        const stamped = accounts.some((a) => a.googleUserId !== null && a.googleUserId === googleUserId);
         // An existing account keeps its name, picture and system role. New
         // accounts are always students: staff access needs an admin.
-        const user =
-          known ??
-          (await tx.user.create({
-            data: { email: email!, name, image, googleUserId, systemRole: SystemRole.STUDENT },
-            select,
-          }));
-        if (googleUserId && !user.googleUserId) {
-          await tx.user.update({ where: { id: user.id }, data: { googleUserId } });
+        const fresh = { email: email!, name, image, systemRole: SystemRole.STUDENT };
+        const id =
+          match.userId ??
+          (await tx.user.create({ data: { ...fresh, googleUserId: stamped ? null : googleUserId }, select: { id: true } })).id;
+        if (googleUserId && match.userId && !stamped) {
+          await tx.user.updateMany({ where: { id, googleUserId: null }, data: { googleUserId } });
         }
         // An existing membership keeps its role.
         const { count } = await tx.classMembership.createMany({
-          data: [{ classId, userId: user.id, role: person.role === "TEACHER" ? ClassRole.TEACHER : ClassRole.STUDENT }],
+          data: [{ classId, userId: id, role: person.role === "TEACHER" ? ClassRole.TEACHER : ClassRole.STUDENT }],
           skipDuplicates: true,
         });
-        return count > 0;
+        return { id, created: count > 0 };
       })
     );
-    if (added !== null) recorder.count(kind, added ? "created" : "skipped");
+    if (!added) continue;
+    recorder.count(kind, added.created ? "created" : "skipped");
+    if (person.googleUserId && person.role === "STUDENT") students.set(person.googleUserId, added.id);
   }
+  return students;
 }
 
 type FileTarget = { postId: string } | { submissionId: string };
@@ -315,8 +353,11 @@ async function writeFile(
   if (await prisma.attachment.findFirst({ where, select: { id: true } })) return "Already in Qlass.";
   const { fileName: rawName, mimeType, buffer } = await source.download(file);
   // Drive names are free text and may hold slashes or "..".
-  const fileName = sanitizeUploadFileName(rawName) ?? "attachment";
-  const storageKey = `uploads/${randomUUID()}/${fileName}`;
+  const fileName = sanitizeUploadFileName(cleanText(rawName)) ?? "attachment";
+  // Supabase refuses keys with accents, brackets or "#". The real name is on
+  // the attachment, which is where downloads read it from.
+  const extension = /\.[A-Za-z0-9]{1,10}$/.exec(fileName)?.[0] ?? "";
+  const storageKey = `uploads/${randomUUID()}/file${extension}`;
   try {
     await putObject(storageKey, buffer, mimeType);
   } catch {
@@ -453,15 +494,18 @@ async function writeSubmission(
   assignmentId: string,
   maxPoints: number | null,
   { submission }: PlannedSubmission,
-  importGrades: boolean
+  importGrades: boolean,
+  studentId: string
 ) {
   return withSubmissionTransaction(async (tx) => {
-    const student = await tx.user.findUnique({
-      where: { googleUserId: submission.googleUserId },
-      select: { id: true, memberships: { where: { classId, role: ClassRole.STUDENT }, select: { id: true } } },
+    const enrolled = await tx.classMembership.count({ where: { classId, userId: studentId, role: ClassRole.STUDENT } });
+    if (!enrolled) throw new ImportFailure("This student is no longer in the class.");
+    const { post } = await tx.assignment.findUniqueOrThrow({
+      where: { id: assignmentId },
+      select: { post: { select: { status: true } } },
     });
-    if (!student?.memberships.length) throw new ImportFailure("The student is not in this class. Import the roster first.");
-    const key = { assignmentId_studentId: { assignmentId, studentId: student.id } };
+    const released = post.status !== PostStatus.DRAFT;
+    const key = { assignmentId_studentId: { assignmentId, studentId } };
     const existing = await tx.submission.findUnique({
       where: key,
       select: {
@@ -474,13 +518,20 @@ async function writeSubmission(
         grade: { select: { id: true } },
       },
     });
-    const decision = decideSubmission(existing, submission, importGrades);
+    const decision = decideSubmission(existing, submission, importGrades, released);
     const fields = {
       status: decision.status,
       turnedInAt: submission.turnedInAt ? new Date(submission.turnedInAt) : null,
     };
     let submissionId = existing?.id;
     if (decision.action === "create") {
+      const elsewhere = await tx.submission.findUnique({
+        where: { googleSubmissionId: submission.id },
+        select: { id: true },
+      });
+      if (elsewhere) {
+        throw new ImportFailure("This work was imported earlier under a different Qlass account. Ask an admin to check it.");
+      }
       const created = await tx.submission.create({
         data: { ...key.assignmentId_studentId, ...fields, googleSubmissionId: submission.id },
         select: { id: true },
@@ -499,7 +550,7 @@ async function writeSubmission(
       submissionId: submissionId!,
       action: decision.action,
       gradeAction: decision.gradeAction,
-      local: existing !== null && existing.googleSubmissionId !== submission.id,
+      locked: existing !== null && (released || existing.googleSubmissionId !== submission.id),
     };
   });
 }
@@ -514,7 +565,7 @@ async function executePlan(
   recorder: Recorder,
   classId: string
 ) {
-  await writePeople(classId, plan, recorder);
+  const students = await writePeople(classId, plan, recorder);
   const categories = await categoryIds(classId);
 
   for (const planned of plan.work) {
@@ -546,22 +597,26 @@ async function executePlan(
         parentId: work.id,
         label: `A student's work for ${title}`,
       };
+      const studentId = students.get(item.submission.googleUserId);
+      // Adding this person failed and is logged. Retrying them brings their work.
+      if (!studentId) continue;
+      const personRef: ItemRef = { kind: "PERSON", googleId: item.submission.googleUserId, label: "" };
       let submissionId = item.submissionId;
       let files = item.files;
-      if (recorder.inScope(subRef, listRef, workRef)) {
+      if (recorder.inScope(subRef, listRef, workRef, personRef)) {
         const targetId = assignmentId;
         const saved = await recorder.attempt(subRef, "submissions", () =>
-          writeSubmission(userId, classId, targetId, work.points, item, options.importGrades)
+          writeSubmission(userId, classId, targetId, work.points, item, options.importGrades, studentId)
         );
         if (!saved) continue;
         submissionId = saved.submissionId;
         recorder.count("submissions", PAST[saved.action]);
         if (saved.gradeAction) recorder.count("grades", PAST[saved.gradeAction]);
-        // The student handed something in here since the plan was made.
-        if (saved.local) files = files.map((f) => ({ ...f, action: "skip" }));
+        // Released, or the student handed something in here, since the plan.
+        if (saved.locked) files = files.map((f) => ({ ...f, action: "skip" }));
       }
       if (!submissionId) continue;
-      await writeFiles(userId, source, recorder, files, { submissionId }, [subRef, listRef, workRef], () => `A student's file for ${title}`);
+      await writeFiles(userId, source, recorder, files, { submissionId }, [subRef, listRef, workRef, personRef], () => `A student's file for ${title}`);
     }
   }
 
@@ -671,7 +726,7 @@ async function importCourse(
   beat: () => Promise<void>,
   setClass: (classId: string) => Promise<unknown>
 ): Promise<Outcome> {
-  const plan = await buildPlan(userId, await source.snapshot(row.googleCourseId, options), options);
+  const plan = await buildPlan(userId, await readCourse(source, row.googleCourseId, options), options);
   const name = plan.snapshot.name;
   if (plan.blocked) return { status: "BLOCKED", reason: plan.blocked };
   if (expectedToken !== null && plan.token !== expectedToken) return { status: "STALE", reason: STALE_REASON };
@@ -692,7 +747,9 @@ async function importCourse(
   await setClass(classId);
   await executePlan(userId, plan, options, source, recorder, classId);
   await recorder.finish();
-  return { status: recorder.failures ? "PARTIAL" : "DONE", classId, name, counts: recorder.counts };
+  const done = { classId, name, counts: recorder.counts };
+  if (recorder.incomplete) return { ...done, status: "FAILED", reason: UNLOGGED_REASON };
+  return { ...done, status: recorder.failures ? "PARTIAL" : "DONE" };
 }
 
 async function processRun(
@@ -700,7 +757,7 @@ async function processRun(
   runId: string,
   options: ImportOptions,
   source: ClassroomSource,
-  tokens: Map<string, string> | null
+  retrying: boolean
 ) {
   const rows = await prisma.classroomImportCourse.findMany({
     where: { runId },
@@ -709,6 +766,7 @@ async function processRun(
       id: true,
       googleCourseId: true,
       itemsOnly: true,
+      previewToken: true,
       items: { select: { kind: true, parentId: true, googleId: true } },
     },
   });
@@ -732,7 +790,7 @@ async function processRun(
         data: { status: "RUNNING", activeKey: row.googleCourseId },
       });
       if (!count) continue;
-      outcome = await importCourse(userId, row, options, source, tokens?.get(row.googleCourseId) ?? null, beat, (classId) =>
+      outcome = await importCourse(userId, row, options, source, row.previewToken, beat, (classId) =>
         prisma.classroomImportCourse.update({ where: { id: row.id }, data: { classId } })
       );
     } catch (error) {
@@ -741,7 +799,7 @@ async function processRun(
       // A confirmed import that never started needs a fresh preview; a retry
       // keeps its place and can simply be retried.
       outcome = {
-        status: busy && tokens ? "STALE" : "FAILED",
+        status: busy && !retrying ? "STALE" : "FAILED",
         reason: busy ? BUSY_REASON : describeFailure(error),
       };
     }
@@ -773,12 +831,17 @@ export async function startImport(
       ownerId: userId,
       options,
       courses: {
-        create: courses.map(({ courseId, name }, position) => ({ googleCourseId: courseId, name, position })),
+        create: courses.map(({ courseId, name, token }, position) => ({
+          googleCourseId: courseId,
+          name,
+          position,
+          previewToken: token,
+        })),
       },
     },
     select: { id: true },
   });
-  await processRun(userId, run.id, options, source, new Map(courses.map((c) => [c.courseId, c.token])));
+  await processRun(userId, run.id, options, source, false);
   return getImportLog(userId, run.id);
 }
 
@@ -827,6 +890,8 @@ export async function retryImport(userId: string, runId: string, source: Classro
               classId: course.classId,
               position,
               itemsOnly,
+              // Once a class exists the course has moved on from its preview.
+              previewToken: course.classId ? null : course.previewToken,
               items: {
                 create: itemsOnly
                   ? course.items.map(({ kind, parentId, googleId, label }) => ({
@@ -851,7 +916,7 @@ export async function retryImport(userId: string, runId: string, source: Classro
     if (claimed.count !== run.courses.length) throw nothing;
     return created;
   });
-  await processRun(userId, retry.id, options, source, null);
+  await processRun(userId, retry.id, options, source, true);
   return getImportLog(userId, retry.id);
 }
 

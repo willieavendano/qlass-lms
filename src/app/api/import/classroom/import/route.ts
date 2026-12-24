@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSource, importOptionsSchema, startImport } from "@/lib/classroom-import";
+import { truncateText } from "@/lib/upload-access";
 import { importErrorResponse, limitImports, requireImporter } from "../guard";
 
 export const maxDuration = 300;
@@ -11,7 +12,7 @@ const schema = z.object({
       z.object({
         courseId: z.string().min(1).max(100),
         /** Shown in the log if the course cannot be read again. */
-        name: z.string().trim().min(1).max(200),
+        name: z.string().trim().min(1).max(5000).transform((name) => truncateText(name, 200)),
         token: z.string().regex(/^[a-f0-9]{64}$/),
       })
     )

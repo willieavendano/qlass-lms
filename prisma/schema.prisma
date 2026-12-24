@@ -425,6 +425,8 @@ model ClassroomImportCourse {
   status         String  @default("PENDING") // PENDING | RUNNING | DONE | PARTIAL | FAILED | STALE | BLOCKED
   counts         Json?
   reason         String?
+  // What the teacher confirmed. A retry checks it until a class exists.
+  previewToken   String?
   // Claimed once, so failures cannot be retried twice at the same time.
   retriedInRunId String?
   // The Google course id while running: one import per course at a time.

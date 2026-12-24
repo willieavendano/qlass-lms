@@ -10,11 +10,13 @@ const ALGEBRA = "demo-course-algebra";
 
 export async function checkClassroomImport({ db, actor, admin, learn, guardian, origin, uploadDir, url }) {
   // Failures, retries and races, with a scripted course instead of Google.
-  await promisify(execFile)("npx", ["tsx", "tests/classroom-import-engine.ts"], {
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, QLASS_TEST_DATABASE: "1",
-      DATABASE_URL: url.href, DIRECT_URL: url.href, STORAGE_PROVIDER: "local", UPLOAD_DIR: uploadDir },
-    timeout: 60000,
-  });
+  for (const script of ["classroom-import-engine", "classroom-import-cases"]) {
+    await promisify(execFile)("npx", ["tsx", `tests/${script}.ts`], {
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, QLASS_TEST_DATABASE: "1",
+        DATABASE_URL: url.href, DIRECT_URL: url.href, STORAGE_PROVIDER: "local", UPLOAD_DIR: uploadDir },
+      timeout: 60000,
+    });
+  }
 
   // The routes and page, with the built-in demo courses.
   const teacher = await actor("TEACHER");
@@ -82,6 +84,8 @@ export async function checkClassroomImport({ db, actor, admin, learn, guardian, 
     const again = await preview(BIO);
     for (const tally of Object.values(again.counts)) assert.equal(tally.created + tally.updated + tally.failed, 0);
 
+    await checkAsStudent({ db, actor, teach, preview, classId });
+
     // Releasing one announcement is a separate, reviewed step.
     const { posts } = await teach(base + "/stream?drafts=only");
     assert.equal(posts.length, 2);
@@ -95,6 +99,26 @@ export async function checkClassroomImport({ db, actor, admin, learn, guardian, 
     assert.equal((await reader.request(base + "/stream")).posts.length, 1);
     assert.equal(await db.notification.count({ where: { userId: reader.userId, type: "ANNOUNCEMENT" } }), 1);
 
+    // Paging returns every hidden announcement once, and so does the stream.
+    for (const [status, query] of [["DRAFT", "drafts=only&"], ["PUBLISHED", ""]]) {
+      const createdAt = new Date();
+      await db.post.createMany({ data: Array.from({ length: 7 }, (_, i) => ({
+        classId, authorId: teacher.userId, type: "ANNOUNCEMENT", status, title: "Page " + i, createdAt,
+        publishedAt: status === "DRAFT" ? null : createdAt,
+      })) });
+      const expected = await db.post.count({ where: { classId, type: "ANNOUNCEMENT", status } });
+      const seen = [];
+      let cursor = "";
+      do {
+        const page = await teach(base + "/stream?" + query + "limit=3" + (cursor && "&cursor=" + cursor));
+        seen.push(...page.posts.map((p) => p.id));
+        cursor = page.nextCursor;
+      } while (cursor);
+      assert.equal(seen.length, expected, status);
+      assert.equal(new Set(seen).size, expected, status);
+    }
+    await db.post.deleteMany({ where: { classId, title: { startsWith: "Page " } } });
+
     await checkPage(origin, teacher.token);
     assert.equal(await db.class.count({ where: { googleCourseId: ALGEBRA, ownerId: teacher.userId } }), 1);
   } finally {
@@ -102,6 +126,67 @@ export async function checkClassroomImport({ db, actor, admin, learn, guardian, 
     await db.class.deleteMany({ where: { googleCourseId: { in: [BIO, ALGEBRA] } } });
     await db.user.deleteMany({ where: { email: { endsWith: "@demo.qlass" } } });
   }
+}
+
+/** Everything a student or guardian can read must be silent about hidden work. */
+async function checkAsStudent({ db, actor, teach, preview, classId }) {
+  const base = "/classes/" + classId;
+  const alan = await db.user.findUniqueOrThrow({ where: { email: "alan.turing@demo.qlass" } });
+  const pupil = await actor("STUDENT", alan);
+  const parent = await actor("GUARDIAN");
+  await db.classMembership.create({ data: { classId, userId: parent.userId, role: "GUARDIAN" } });
+  const posts = await db.post.findMany({
+    where: { classId }, include: { attachments: true, category: true, assignment: { include: { submissions: true } } },
+  });
+  const work = posts.find((p) => p.attachments.length);
+  const mine = work.assignment.submissions.find((s) => s.studentId === alan.id);
+  const theirFile = await db.attachment.create({ data: {
+    fileName: "hidden-essay.txt", mimeType: "text/plain", size: 1, uploaderId: work.authorId, submissionId: mine.id,
+    storageKey: "uploads/00000000-0000-4000-8000-000000000000/file.txt",
+  } });
+  const secrets = posts.flatMap((p) => [p.id, p.title, p.category?.name, p.dueDate?.toISOString(),
+    ...p.attachments.map((a) => a.fileName)]).concat(mine.id, theirFile.fileName).filter(Boolean);
+  const reads = ["/me/export", "/classes", base, base + "/classwork", base + "/stream", base + "/members",
+    "/dashboard/upcoming", "/notifications"];
+  for (const who of [pupil, parent]) {
+    for (const path of reads) {
+      const refused = who === parent && /(classwork|stream)$/.test(path);
+      const body = JSON.stringify(await who.request(path, "GET", undefined, refused ? 403 : 200));
+      for (const secret of secrets) assert.ok(!body.includes(secret), path + " reveals " + secret);
+    }
+    const item = "/assignments/" + work.id;
+    await who.request(item, "GET", undefined, 404);
+    await who.request(item + "/submissions", "GET", undefined, 403);
+    await who.request(item + "/submit", "POST", {}, 403);
+    await who.request(item + "/submit", "DELETE", undefined, 403);
+    await who.request(base + "/grades/export", "GET", undefined, 403);
+    for (const { storageKey } of [...work.attachments, theirFile]) {
+      await who.request("/uploads/local?key=" + encodeURIComponent(storageKey), "GET", undefined, 403);
+    }
+  }
+  assert.equal((await pupil.request(base)).class._count.posts, 0);
+
+  // Once released, the student acts in Qlass and a later import leaves it be.
+  const item = "/assignments/" + work.id;
+  const { post } = await teach(item);
+  await teach(item, "PATCH", { publish: true, updatedAt: post.updatedAt });
+  assert.deepEqual((await pupil.request("/me/export")).submissions.map((s) => s.assignmentTitle), [work.title]);
+  const reimport = async () => {
+    const plan = await preview("demo-course-bio");
+    const { run } = await teach("/import/classroom/import", "POST", {
+      courses: [{ courseId: plan.courseId, name: plan.name, token: plan.token }],
+    });
+    assert.equal(run.status, "DONE");
+  };
+  const now = async () => (await pupil.request(item)).post.assignment.submissions[0];
+  await pupil.request(item + "/submit", "DELETE");
+  await reimport();
+  assert.deepEqual([(await now()).status, (await now()).turnedInAt], ["ASSIGNED", null]);
+  const { attachment } = await pupil.request("/uploads/sign", "POST", { fileName: "mine.txt", mimeType: "text/plain", size: 1 });
+  await pupil.request(item + "/submit", "POST", { attachmentIds: [attachment.id] });
+  const handedIn = await now();
+  await reimport();
+  assert.deepEqual(await now(), handedIn);
 }
 
 async function checkPage(origin, token) {

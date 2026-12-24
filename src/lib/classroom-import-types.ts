@@ -47,6 +47,8 @@ export type CoursePreview = {
   action: "create" | "update" | "blocked" | "unreadable";
   classId: string | null;
   counts: ImportCounts;
+  /** People about to get teacher access. Shown to the importer, never saved. */
+  newTeachers: string[];
   warnings: string[];
   reason: string | null;
   token: string | null;

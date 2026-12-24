@@ -4,7 +4,15 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
 import { DEFAULT_OPTIONS } from "@/lib/classroom-import-types";
-import { BLOCKED_REASON, decideSubmission, planCourse, type Existing } from "@/lib/classroom-plan";
+import {
+  BLOCKED_REASON,
+  decideSubmission,
+  matchPerson,
+  MISMATCH_REASON,
+  planCourse,
+  UNVERIFIED_REASON,
+  type Existing,
+} from "@/lib/classroom-plan";
 import type { CourseSnapshot, SnapshotSubmission } from "@/lib/classroom-source";
 
 const TEACHER = "teacher";
@@ -54,11 +62,11 @@ function imported(): Existing {
       id: "class",
       categories: [{ id: "cat", googleTopicId: "t1" }],
       memberships: [
-        { userId: TEACHER, role: ClassRole.OWNER, user: { googleUserId: null } },
-        { userId: "u1", role: ClassRole.STUDENT, user: { googleUserId: "g1" } },
+        { userId: TEACHER, role: ClassRole.OWNER },
+        { userId: "u1", role: ClassRole.STUDENT },
       ],
     },
-    users: [{ id: "u1", email: "a@example.invalid", googleUserId: "g1" }],
+    users: [{ id: "u1", email: "a@example.invalid", googleUserId: "g1", googleLogins: [], unclaimed: true }],
     posts: [
       {
         ...post, id: "p1", title: "Lab", content: "Do it", dueDate: new Date(DUE), points: 10,
@@ -165,6 +173,23 @@ describe("dry-run plan", () => {
   });
 });
 
+describe("matching a roster person to an account", () => {
+  const person = { googleUserId: "g1", email: "a@example.invalid" };
+  const account = { id: "u", email: "a@example.invalid", googleUserId: null, googleLogins: [] as string[], unclaimed: false };
+
+  it.each([
+    ["nobody", [], { userId: null, problem: null }],
+    ["a Google sign-in, whatever its email", [{ ...account, email: "b@example.invalid", googleLogins: ["g1"] }], { userId: "u", problem: null }],
+    ["an unclaimed placeholder", [{ ...account, unclaimed: true }], { userId: "u", problem: null }],
+    ["a password account", [account], { userId: null, problem: UNVERIFIED_REASON }],
+    ["a password account stamped by an old import", [{ ...account, googleUserId: "g1" }], { userId: null, problem: UNVERIFIED_REASON }],
+    ["another Google sign-in", [{ ...account, googleLogins: ["g9"] }], { userId: null, problem: MISMATCH_REASON }],
+    ["another person's placeholder", [{ ...account, googleUserId: "g9", unclaimed: true }], { userId: null, problem: MISMATCH_REASON }],
+  ])("%s", (_name, accounts, expected) => {
+    expect(matchPerson(person, accounts)).toEqual(expected);
+  });
+});
+
 describe("submissions", () => {
   const row = {
     id: "sub1", status: SubmissionStatus.TURNED_IN as SubmissionStatus, turnedInAt: new Date(submission.turnedInAt!),
@@ -173,22 +198,31 @@ describe("submissions", () => {
   };
 
   it("imports a returned Classroom grade as graded, not returned", () => {
-    expect(decideSubmission(null, submission, true)).toEqual({
+    expect(decideSubmission(null, submission, true, false)).toEqual({
       status: "GRADED", grade: 9, action: "create", gradeAction: "create",
     });
-    expect(decideSubmission(null, submission, false)).toMatchObject({ status: "TURNED_IN", gradeAction: null });
+    expect(decideSubmission(null, submission, false, false)).toMatchObject({ status: "TURNED_IN", gradeAction: null });
   });
 
   it("adds a grade that arrived since, once", () => {
-    expect(decideSubmission(row, submission, true)).toMatchObject({ action: "update", gradeAction: "create" });
-    expect(decideSubmission({ ...row, status: "GRADED", grade: { id: "g" } }, submission, true)).toMatchObject({
+    expect(decideSubmission(row, submission, true, false)).toMatchObject({ action: "update", gradeAction: "create" });
+    expect(decideSubmission({ ...row, status: "GRADED", grade: { id: "g" } }, submission, true, false)).toMatchObject({
       action: "skip", gradeAction: "skip",
     });
   });
 
+  it("never touches existing work once the assignment is released", () => {
+    for (const status of [SubmissionStatus.ASSIGNED, SubmissionStatus.TURNED_IN]) {
+      expect(decideSubmission({ ...row, status, turnedInAt: null }, submission, true, true)).toMatchObject({
+        action: "skip", gradeAction: "skip",
+      });
+    }
+    expect(decideSubmission(null, submission, true, true)).toMatchObject({ action: "create" });
+  });
+
   it("leaves work done in Qlass alone", () => {
     for (const local of [{ googleSubmissionId: null }, { textResponse: "typed here" }, { status: SubmissionStatus.RETURNED }]) {
-      expect(decideSubmission({ ...row, ...local }, submission, true)).toMatchObject({ action: "skip", gradeAction: "skip" });
+      expect(decideSubmission({ ...row, ...local }, submission, true, false)).toMatchObject({ action: "skip", gradeAction: "skip" });
     }
   });
 });

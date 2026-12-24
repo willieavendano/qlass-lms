@@ -60,6 +60,18 @@ describe("filename and storage key validation", () => {
       'attachment; filename="evil_X-Injected: 1.pdf"'
     );
   });
+
+  it("offers browsers the original accented name", () => {
+    expect(safeContentDisposition("Résumé (1).pdf")).toBe(
+      "attachment; filename=\"R_sum_ (1).pdf\"; filename*=UTF-8''R%C3%A9sum%C3%A9%20%281%29.pdf"
+    );
+  });
+
+  it("never cuts an emoji in half", () => {
+    const name = sanitizeUploadFileName("a".repeat(199) + "🎉🎉.txt")!;
+    expect(name).toBe("a".repeat(199) + "🎉");
+    expect(() => encodeURIComponent(name)).not.toThrow();
+  });
 });
 
 describe("canUploadToAttachment", () => {

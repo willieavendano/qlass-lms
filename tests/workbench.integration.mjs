@@ -56,10 +56,11 @@ test("teacher review → private save → release → submission → returned gr
     if (await fetch(origin + "/api/ready").then(r => r.ok).catch(() => false)) break;
     await delay(100);
   }
-  async function actor(role) {
-    const email = randomUUID() + "@example.invalid";
-    const user = await db.user.create({ data: { email, systemRole: role, emailDigest: "OFF" } });
-    userIds.push(user.id);
+  // Pass a user to act as someone who already exists, such as an imported student.
+  async function actor(role, existing) {
+    const email = existing?.email ?? randomUUID() + "@example.invalid";
+    const user = existing ?? await db.user.create({ data: { email, systemRole: role, emailDigest: "OFF" } });
+    if (!existing) userIds.push(user.id);
     const token = await encode({ secret, token: { email, id: user.id, sub: user.id, systemRole: role } });
     const request = async (path, method = "GET", data, expected = 200) => {
       const res = await fetch(origin + "/api" + path, {

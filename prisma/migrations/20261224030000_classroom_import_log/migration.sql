@@ -27,6 +27,7 @@ CREATE TABLE "ClassroomImportCourse" (
     "status" TEXT NOT NULL DEFAULT 'PENDING',
     "counts" JSONB,
     "reason" TEXT,
+    "previewToken" TEXT,
     "retriedInRunId" TEXT,
     "activeKey" TEXT,
 

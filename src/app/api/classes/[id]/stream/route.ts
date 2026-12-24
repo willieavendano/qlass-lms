@@ -84,15 +84,16 @@ export async function GET(
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     orderBy: includesDrafts
-      ? [{ publishedAt: "desc" }, { createdAt: "desc" }]
+      ? [{ publishedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }]
       : [{ publishedAt: "desc" }, { id: "desc" }],
     select: streamPostSelect,
   });
 
   let nextCursor: string | null = null;
   if (posts.length > limit) {
-    const next = posts.pop();
-    nextCursor = next?.id ?? null;
+    posts.pop();
+    // The next page starts after this post, so it must be the last one shown.
+    nextCursor = posts[posts.length - 1].id;
   }
 
   return NextResponse.json({ posts, nextCursor });
