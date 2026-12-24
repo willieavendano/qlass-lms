@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "crypto";
@@ -107,6 +107,34 @@ export async function putObject(
   }
 
   await saveLocalFile(storageKey, buffer);
+}
+
+/** Readiness probe. Throws when the configured storage cannot be reached.
+ *  Reads bucket metadata only; it never lists or touches stored files. */
+export async function checkStorage(): Promise<void> {
+  if (provider === "s3") {
+    try {
+      await getS3().send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET! }));
+    } catch (error) {
+      // Object-only credentials may not read the bucket itself. S3 still answered.
+      const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+      if (status !== 403) throw error;
+    }
+    return;
+  }
+
+  if (provider === "supabase") {
+    const { error } = await getSupabase().storage.getBucket(
+      process.env.SUPABASE_STORAGE_BUCKET ?? "qlass-uploads"
+    );
+    if (error) throw error;
+    return;
+  }
+
+  // The first upload creates this directory, so a fresh install may not have it yet.
+  const uploadDir = process.env.UPLOAD_DIR ?? "./uploads";
+  await fs.mkdir(uploadDir, { recursive: true });
+  await fs.access(uploadDir, fs.constants.R_OK | fs.constants.W_OK);
 }
 
 export async function saveLocalFile(

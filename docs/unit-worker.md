@@ -24,6 +24,44 @@ error exits with status 1 in one-shot mode. In continuous mode the worker retrie
 queue polling after two seconds. SIGTERM and SIGINT let the current attempt
 finish before exit.
 
+## Hosted trigger
+
+`GET /api/cron/unit-worker` does the same work without a separate process. It is
+off by default. A deployed trigger answers `{"processed":0,"skipped":"disabled"}`
+until `UNIT_WORKER_HTTP_ENABLED` is exactly `true`.
+
+To turn it on in Vercel, set `CRON_SECRET` and `UNIT_WORKER_HTTP_ENABLED=true` for
+production and redeploy. The schedule in `vercel.json` then calls it. Other hosts
+can call it from any scheduler:
+
+```sh
+curl --max-time 310 -H "Authorization: Bearer $CRON_SECRET" https://your-domain.example/api/cron/unit-worker
+```
+
+- **Time limit.** Vercel stops a function after 300 seconds on every plan by
+  default, and one build can need three calls of up to two minutes. The trigger
+  starts a provider call only if it can time out and be saved before the limit.
+  Otherwise it returns the build to the queue at its last checkpoint and the next
+  trigger continues. It never repeats a call that was already started.
+- **Overlap.** The trigger uses the same claims and leases as the CLI. Overlapping
+  triggers, duplicate deliveries and a CLI worker can run together. Each build is
+  claimed by one of them.
+- **Uncertain calls.** If the platform kills the function during a call, the lease
+  expires, the build becomes failed, and the teacher decides whether to retry.
+- **Frequency.** The schedule runs every 20 minutes, which every Vercel plan
+  accepts. Vercel can start a run up to 15 minutes late on Hobby and 1 minute late
+  on Pro. A Pro team can change it to `* * * * *` for a pickup within about two
+  minutes. That expression is not allowed on Hobby.
+- **Reachable providers.** A build picked up by the hosted trigger calls its
+  provider from the host. A `localhost` or private-network endpoint fails there,
+  and there is no fallback to another provider. If teachers use such an endpoint,
+  leave the trigger off and run the CLI worker on that network.
+
+Check the queue with the authorized form of `/api/ready`, described in the
+[deployment guide](deployment.md#health-and-readiness).
+
+## Providers
+
 For OpenAI-compatible providers, set `UNIT_WORKER_ALLOWED_BASE_URLS` in both
 the web and worker environments to a comma-separated list of exact trusted base
 URLs, such as `http://localhost:11434/v1`. Only include endpoints that are safe

@@ -1,6 +1,6 @@
-import { timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import { EmailDigest } from "@prisma/client";
+import { denyUnlessCron } from "@/lib/cron-auth";
 import { prisma } from "@/lib/db";
 import { isEmailConfigured, sendEmail } from "@/lib/email";
 import { renderDigestEmail } from "@/lib/email-templates";
@@ -13,15 +13,8 @@ const FALLBACK_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** Daily digest sender. Auth is a shared secret (external scheduler), not a
  *  session — this route must stay out of the NextAuth middleware matcher. */
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) {
-    return NextResponse.json({ error: "CRON_SECRET is not set" }, { status: 503 });
-  }
-  const provided = Buffer.from(req.headers.get("authorization") ?? "");
-  const expected = Buffer.from(`Bearer ${secret}`);
-  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  const denied = denyUnlessCron(req);
+  if (denied) return denied;
   if (!isEmailConfigured()) {
     return NextResponse.json({ sent: 0, skipped: "SMTP not configured" });
   }

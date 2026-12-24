@@ -8,6 +8,7 @@ import { checkCurriculum } from "./curriculum-flow.mjs";
 import { checkExport } from "./export-flow.mjs";
 import { checkRecords } from "./records-flow.mjs";
 import { checkWorker, mockProvider } from "./worker-flow.mjs";
+import { checkWorkerTrigger } from "./worker-trigger-flow.mjs";
 import { checkTeacherFlow } from "./teacher-flow.mjs";
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -28,6 +29,7 @@ test("teacher review → private save → release → submission → returned gr
   const db = new PrismaClient();
   const id = randomUUID();
   const secret = randomUUID();
+  const cronSecret = randomUUID();
   const origin = "http://127.0.0.1:34817";
   const provider = await mockProvider();
   t.after(provider.stop);
@@ -37,6 +39,7 @@ test("teacher review → private save → release → submission → returned gr
       PATH: process.env.PATH, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
       PORT: "34817", NEXTAUTH_URL: origin, NEXTAUTH_SECRET: secret,
       DATABASE_URL: url.href, DIRECT_URL: url.href, STORAGE_PROVIDER: "local", UPLOAD_DIR: uploadDir,
+      CRON_SECRET: cronSecret, UNIT_WORKER_HTTP_ENABLED: "true",
     },
     stdio: "inherit",
   });
@@ -155,6 +158,7 @@ test("teacher review → private save → release → submission → returned gr
   assert.equal(await notices("GRADE_POSTED"), 2);
   await checkTeacherFlow(origin, id, teacher.token, student.token);
   await checkWorker({ db, teach, learn, builds, provider, url });
+  await checkWorkerTrigger({ db, teach, builds, provider, origin, cronSecret, teacher });
   await checkCurriculum({ db, teacher, teach, learn, id, drafts, base, origin });
   await checkExport({ teach, learn, builds, uploadDir, drafts });
   await checkRecords({ db, admin, teach, learn, origin, student });

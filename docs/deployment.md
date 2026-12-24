@@ -23,6 +23,8 @@ through the Vercel Marketplace so env vars land in the project automatically.
    ```
 3. **Separate environments.** Configure production-only `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `ENCRYPTION_KEY`, `CRON_SECRET`, `STORAGE_PROVIDER=supabase` and `SUPABASE_STORAGE_BUCKET=qlass-uploads`. Verify the Marketplace integration does not export live database or storage credentials to preview environments. Revoke any previously shared preview access and retire old previews before a school pilot.
 4. **Create private storage.** Keep the production bucket private. Use an independent project and synthetic users for staging. The repository ignores nonproduction Git builds and the build command refuses nonproduction deployments. Keep this guard until preview credentials, email, OAuth and storage are isolated. See [Vercel configuration](https://vercel.com/docs/project-configuration/vercel-json#ignorecommand).
+   For the ordered procedure, including recovery and rollback, follow the
+   [production release and recovery runbook](release-runbook.md).
 5. **Verify before migration.** Protect the GitHub production environment with required reviewers and main-only branch restrictions. Set its environment-only secret `QLASS_MIGRATION_URL` to the direct connection. Confirm a recoverable database and file backup. For a schema release, run the CI workflow manually on reviewed main with `apply_migrations` enabled. It requires passing validation and serializes production migrations. PRs, pushes and nightly runs only use disposable PostgreSQL. An operator can instead run `npm run db:migrate:deploy` in a controlled release environment.
 6. **Deploy the verified main commit.** The hosted build runs `npm run build` and checks `prisma migrate status`. Pending migrations block deployment. Redeploy that commit after the approved migration if necessary. Check both health and readiness and verify synthetic logins, role restrictions and a private draft before opening access. Keep the previous compatible app available. A rollback to a version that lacks grade snapshots requires a posting freeze and reconciliation before the new version resumes.
 7. **Account setup.** Public registration creates students. Have an authorized operator verify a staff identity and provision the first admin through controlled database administration. Existing admins can grant roles under Admin. Never use the demo seed on a real school deployment.
@@ -42,6 +44,7 @@ npm run lint
 npm run typecheck
 npm test
 npm run db:migrate:deploy
+node tests/upgrade-rehearsal.mjs
 npm run build
 QLASS_TEST_DATABASE=1 npm run test:integration
 ```
@@ -50,7 +53,28 @@ The daily digest cron in `vercel.json` calls `/api/cron/digest` at 11:00 UTC.
 Vercel sends `Authorization: Bearer $CRON_SECRET` automatically when
 `CRON_SECRET` is set on the project.
 
-Function limits: the AI course-builder run route and the digest route declare
+`vercel.json` also schedules `/api/cron/unit-worker`, which does nothing until
+`UNIT_WORKER_HTTP_ENABLED=true`. See [Unit generation worker](unit-worker.md).
+
+### Health and readiness
+
+- `GET /api/health` is a liveness probe. It uses no database. Use it for deploy
+  healthchecks.
+- `GET /api/ready` returns `{"ready":true}`, or 503 when the database or file
+  storage is unreachable. The storage verdict is cached for 15 seconds. With
+  `Authorization: Bearer $CRON_SECRET` it also reports each check, the number of
+  queued unit builds, the age of the oldest one and the number of expired leases.
+  `checks.worker.status` is `stalled` when a build has waited over an hour or a
+  lease has expired. That is worth an alert, but it does not make the app unready.
+  An expired lease clears on the next worker pass.
+- With `STORAGE_PROVIDER=s3`, credentials limited to objects get a 403 for the
+  bucket check. That counts as reachable, so it does not prove the credentials work.
+
+`scripts/smoke.mjs` runs anonymous read-only checks against a deployed site. The
+nightly **Staging smoke** workflow runs it once the repository secrets
+`STAGING_SMOKE_URL` and `STAGING_PROTECTION_BYPASS` both exist, and otherwise skips.
+
+Function limits: the unit-worker trigger and the digest route declare
 `maxDuration = 300` seconds, which is the Fluid Compute default. Uploads never
 touch the function filesystem (they go straight to Supabase via signed URLs).
 The in-memory rate limiter is best-effort on Vercel; see `src/lib/ratelimit.ts`.
