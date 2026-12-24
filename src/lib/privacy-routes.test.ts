@@ -1,15 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
-  user: { findUniqueOrThrow: vi.fn() },
+  user: { findUniqueOrThrow: vi.fn(), count: vi.fn(), delete: vi.fn() },
   classMembership: { findMany: vi.fn(), findUnique: vi.fn() },
-  class: { findUnique: vi.fn() },
-  post: { findMany: vi.fn() },
-  submission: { findMany: vi.fn() },
-  comment: { findMany: vi.fn() },
+  class: { findUnique: vi.fn(), deleteMany: vi.fn() },
+  post: { findMany: vi.fn(), count: vi.fn(), deleteMany: vi.fn() },
+  submission: { findMany: vi.fn(), deleteMany: vi.fn() },
+  comment: { findMany: vi.fn(), deleteMany: vi.fn() },
+  attachment: { deleteMany: vi.fn() },
+  agentRun: { deleteMany: vi.fn() },
+  grade: { count: vi.fn() },
   notification: { findMany: vi.fn() },
   dataExport: { create: vi.fn() },
+  accountChange: { create: vi.fn() },
   systemSettings: { findUnique: vi.fn(), upsert: vi.fn() },
+  $transaction: vi.fn(),
 }));
 const getServerSession = vi.hoisted(() => vi.fn());
 
@@ -21,15 +26,18 @@ vi.mock("next-auth", async (orig) => ({
 }));
 
 import { PATCH as saveNotice } from "@/app/api/admin/privacy/route";
-import { GET as exportGrades } from "@/app/api/classes/[id]/grades/export/route";
-import { GET as exportMe } from "@/app/api/me/export/route";
+import { GET as exportGrades, HEAD as headGrades } from "@/app/api/classes/[id]/grades/export/route";
+import { GET as exportMe, HEAD as headMe } from "@/app/api/me/export/route";
+import { DELETE as deleteMe } from "@/app/api/me/route";
 import { getInstanceNotice, NOTICE_SELECT } from "@/lib/instance-notice";
+import { resetRateLimits } from "@/lib/ratelimit";
 
 const signIn = (systemRole: string | null) =>
   getServerSession.mockResolvedValue(systemRole && { user: { id: "u1", systemRole } });
 
 beforeEach(() => {
   vi.resetAllMocks();
+  resetRateLimits();
   for (const model of [db.classMembership, db.post, db.submission, db.comment, db.notification]) {
     model.findMany.mockResolvedValue([]);
   }
@@ -85,10 +93,65 @@ describe("GET /api/me/export", () => {
     await expect(exportMe()).rejects.toThrow("down");
   });
 
-  it("401s signed-out and deactivated callers without logging", async () => {
+  it("401s a caller without a session and logs nothing", async () => {
     signIn(null);
     expect((await exportMe()).status).toBe(401);
     expect(db.dataExport.create).not.toHaveBeenCalled();
+  });
+
+  it("limits repeat downloads so they cannot crowd the audit view", async () => {
+    signIn("STUDENT");
+    for (let i = 0; i < 5; i++) expect((await exportMe()).status).toBe(200);
+    const refused = await exportMe();
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(db.dataExport.create).toHaveBeenCalledTimes(5);
+  });
+
+  it("refuses HEAD without logging a download", async () => {
+    signIn("STUDENT");
+    expect(headMe().status).toBe(405);
+    expect(headGrades().status).toBe(405);
+    expect(db.dataExport.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE /api/me", () => {
+  const email = "admin@example.invalid";
+  const run = () =>
+    deleteMe(new Request("http://test", { method: "DELETE", body: JSON.stringify({ confirmEmail: email }) }));
+  const signInAs = (systemRole: string) =>
+    getServerSession.mockResolvedValue({ user: { id: "u1", systemRole, email } });
+
+  beforeEach(() => {
+    db.grade.count.mockResolvedValue(0);
+    db.post.count.mockResolvedValue(0);
+    db.$transaction.mockResolvedValue([]);
+  });
+
+  it("refuses the only active admin and deletes nothing", async () => {
+    signInAs("ADMIN");
+    db.user.count.mockResolvedValue(0);
+    const res = await run();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/only active administrator/);
+    expect(db.user.count).toHaveBeenCalledWith({
+      where: { systemRole: "ADMIN", suspended: false, id: { not: "u1" } },
+    });
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("lets an admin go when another active admin remains", async () => {
+    signInAs("ADMIN");
+    db.user.count.mockResolvedValue(1);
+    expect((await run()).status).toBe(200);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not apply the admin check to other roles", async () => {
+    signInAs("STUDENT");
+    expect((await run()).status).toBe(200);
+    expect(db.user.count).not.toHaveBeenCalled();
   });
 });
 

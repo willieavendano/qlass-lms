@@ -111,3 +111,9 @@ export async function GET(
     },
   });
 }
+
+// Next answers HEAD by running GET, which would log a download that never
+// happened. Refuse it instead.
+export function HEAD() {
+  return new NextResponse(null, { status: 405, headers: { Allow: "GET" } });
+}

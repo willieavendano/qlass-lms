@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { ClassRole } from "@prisma/client";
+import { ClassRole, SystemRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { planClassDeletion } from "@/lib/export";
@@ -15,8 +15,10 @@ const schema = z.object({ confirmEmail: z.string().email() });
  *  - posts the user wrote in those classes that hold other people's
  *    comments, submissions or files
  *
- *  Anyone refused here can be deactivated by an admin instead, which removes
- *  access and keeps the shared work (PATCH /api/admin/users/[id]).
+ *  Anyone refused here can be deactivated by another admin instead, which
+ *  removes access and keeps the shared work (PATCH /api/admin/users/[id]).
+ *  Admins cannot deactivate themselves, so the last active admin is also
+ *  refused: deleting it would leave nobody able to administer the instance.
  *
  *  Known limitation: uploaded storage objects are not garbage-collected yet
  *  (attachment rows are deleted; the storage layer has no delete primitive).
@@ -33,6 +35,21 @@ export async function DELETE(req: Request) {
         { error: "Confirmation email does not match your account." },
         { status: 400 }
       );
+    }
+
+    if (session.user.systemRole === SystemRole.ADMIN) {
+      const otherActiveAdmins = await prisma.user.count({
+        where: { systemRole: SystemRole.ADMIN, suspended: false, id: { not: userId } },
+      });
+      if (otherActiveAdmins === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "You are the only active administrator, so your account cannot be deleted. Make another account an administrator first.",
+          },
+          { status: 409 }
+        );
+      }
     }
 
     const ownedMemberships = await prisma.classMembership.findMany({
@@ -57,7 +74,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json(
         {
           error:
-            "You are the only owner of classes that still have members, so your account cannot be deleted. Ask an admin to deactivate it instead.",
+            "You are the only owner of classes that still have members, so your account cannot be deleted. Ask an admin to deactivate it instead. An admin cannot deactivate their own account, so a second admin has to do it.",
           blockingClasses: plan.blockingClasses,
         },
         { status: 409 }
@@ -80,7 +97,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json(
         {
           error:
-            "You have posted grades in classes that would remain, so your account cannot be deleted. Ask an admin to deactivate it instead.",
+            "You have posted grades in classes that would remain, so your account cannot be deleted. Ask an admin to deactivate it instead. An admin cannot deactivate their own account, so a second admin has to do it.",
         },
         { status: 409 }
       );
@@ -103,7 +120,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json(
         {
           error:
-            "Other people have comments, submissions or files on posts you wrote in classes that would remain, so your account cannot be deleted. Ask an admin to deactivate it instead.",
+            "Other people have comments, submissions or files on posts you wrote in classes that would remain, so your account cannot be deleted. Ask an admin to deactivate it instead. An admin cannot deactivate their own account, so a second admin has to do it.",
         },
         { status: 409 }
       );

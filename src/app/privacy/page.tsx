@@ -131,8 +131,9 @@ export default async function PrivacyPage() {
             <strong>Anyone signed in</strong> can download their own data from{" "}
             <Link className={link} href="/settings">Account settings</Link>. It covers your
             profile, classes, posts, comments, notifications and submissions with returned grades. It
-            lists uploaded files by name but does not contain them, and it leaves out school records
-            and unit-builder drafts.
+            lists the files you turned in by name but does not contain them. It leaves out files
+            attached to posts, grades you gave as a teacher, your profile picture, linked Google or
+            GitHub sign-ins, school records and unit-builder drafts.
           </li>
           <li>
             <strong>Teachers</strong> can download a class&apos;s returned grades as a spreadsheet
@@ -159,7 +160,9 @@ export default async function PrivacyPage() {
           <li>
             <strong>What stays after deletion:</strong> uploaded files in storage, school records,
             log entries, curriculum files a teacher imported, and backups are not removed
-            automatically. Ask the contact above about those, or about removing a whole class.
+            automatically. If you want your uploaded files removed, ask the contact above{" "}
+            <em>before</em> you delete your account: afterwards nothing links a stored file to you,
+            so it cannot be found. Ask the same contact about removing a whole class.
           </li>
         </ul>
         <p>Qlass does not delete anything on a schedule.</p>

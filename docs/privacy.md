@@ -44,14 +44,17 @@ Next.js command-line tools send anonymous build telemetry to Vercel unless
 
 | Export | Who | Contents | Left out |
 | --- | --- | --- | --- |
-| Account settings → Download my data | The signed-in person | Profile, memberships, own posts, comments, notifications, submissions, returned grades | File contents, unreturned grades, private teacher notes, school records, unit drafts, curriculum imports, AI settings |
+| Account settings → Download my data | The signed-in person | Profile, memberships, own posts, comments, notifications, submissions with the names of files turned in, returned grades | File contents, files attached to posts, grades the person gave, the profile picture link, linked Google or GitHub accounts, unreturned grades, private teacher notes, school records, unit drafts, curriculum imports, AI settings |
 | Classwork → Export grades | A teacher of the class | Student names, emails and returned grades (CSV) | Unreturned grades, feedback, submitted work |
 
 Each writes a `DataExport` row (who, which kind, which person or class, when)
 before the file is sent. If the row cannot be written, the export fails. The
 latest entries are shown at **Admin → Privacy & alpha**. Lesson prints and unit
 exports contain no student data and are not logged. Copies taken directly from
-the database are not logged either.
+the database are not logged either. A person can download their own data five
+times an hour; the limit is kept in memory, so it is approximate when the app
+runs on more than one instance. A `HEAD` request to either export is refused and
+logs nothing.
 
 There is no full class archive and no way for an admin to export another
 person's data in the app.
@@ -67,16 +70,34 @@ to delete their account. This is the existing `User.suspended` flag:
 - Memberships, posts, submissions and grades stay, so the class grade export is
   unchanged. They still appear in the class roster.
 - An `AccountChange` row records who did it and when. It can be reversed.
+- An admin cannot deactivate their own account. An instance with one admin needs
+  a second before that person can be deactivated.
 - The response and the admin page say how many classes have no active teacher
   left. Qlass has no screen for transferring a class, so plan cover first.
 - Google or GitHub tokens stay stored. Revoke them at the provider if needed.
 
 **Delete** (Account settings) is done by the person themselves. It is refused
-when they gave grades, wrote posts holding other people's work, or solely own a
-class with members. For a student it removes submissions and their grades. An
-`AccountChange` row with ids and role remains.
+when they gave grades, wrote posts holding other people's work, solely own a
+class with members, or are the only active admin. For a student it removes
+submissions and their grades. An `AccountChange` row with ids and role remains.
 
 An admin cannot delete an account in the app.
+
+Two things to do **before** an account is deleted, because neither can be done
+afterwards:
+
+- **Stored files.** Deletion removes the database rows that say which files the
+  person uploaded, and storage keys do not contain a user id. List the keys
+  first, then delete those objects from storage once the account is gone:
+
+  ```sql
+  SELECT "storageKey", "fileName" FROM "Attachment" WHERE "uploaderId" = '<user id>';
+  ```
+
+- **Google Classroom roster.** A Classroom import creates an account for any
+  roster email that has none. If the person is still on the Google roster,
+  re-running the import brings back their account, and with it the submissions
+  and grades Google holds. Remove them from the roster first.
 
 ## Retention and disposal
 

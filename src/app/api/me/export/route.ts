@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { readReturnedGrade, returnedGradeSelect } from "@/lib/returned-grade";
 import { buildUserExport } from "@/lib/export";
 import { recordDataExport } from "@/lib/audit";
+import { rateLimit } from "@/lib/ratelimit";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,16 @@ export async function GET() {
   const session = await requireSession();
   if (session instanceof Response) return session;
   const userId = session.user.id;
+
+  // Every export writes an audit row. Cap them so one person cannot push other
+  // entries out of the admin's recent-activity view.
+  const limit = rateLimit(`export:account:${userId}`, { limit: 5, windowMs: 60 * 60 * 1000 });
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "You have downloaded your data several times in the last hour. Try again later." },
+      { status: 429, headers: { "Retry-After": String(Math.ceil(limit.retryAfterMs / 1000)) } }
+    );
+  }
 
   const [user, memberships, posts, submissions, comments, notifications] =
     await Promise.all([
@@ -107,4 +118,10 @@ export async function GET() {
       }.json"`,
     },
   });
+}
+
+// Next answers HEAD by running GET, which would log a download that never
+// happened. Refuse it instead.
+export function HEAD() {
+  return new NextResponse(null, { status: 405, headers: { Allow: "GET" } });
 }
