@@ -86,6 +86,7 @@ model User {
   posts         Post[]           @relation("PostAuthor")
   submissions   Submission[]
   gradesGiven   Grade[]          @relation("GradedBy")
+  scoreEntries  ScoreEntry[]
   comments      Comment[]
   notifications Notification[]
   attachments   Attachment[]     @relation("UploadedBy")
@@ -149,6 +150,8 @@ model Class {
   categories   AssignmentCategory[]
   courseMemory CourseMemory?
   agentRuns    AgentRun[]
+  gradeItems   GradeItem[]
+  gradingPolicies GradingPolicyVersion[]
 }
 
 model ClassMembership {
@@ -220,6 +223,7 @@ model Assignment {
   post   Post    @relation(fields: [postId], references: [id], onDelete: Cascade)
   rubric Rubric? @relation(fields: [rubricId], references: [id])
   submissions Submission[]
+  gradeItem   GradeItem?
 }
 
 model Question {
@@ -279,6 +283,81 @@ model Grade {
 
   submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
   grader     User       @relation("GradedBy", fields: [graderId], references: [id])
+}
+
+// One saved grading policy for a class. Editing a policy adds a version; a
+// database trigger rejects updates. See docs/gradebook.md.
+model GradingPolicyVersion {
+  id          String   @id @default(cuid())
+  classId     String
+  version     Int
+  // PolicyRules in src/lib/grading-policy.ts.
+  rules       Json
+  // Plain id with no foreign key, so history outlives the author's account.
+  createdById String
+  createdAt   DateTime @default(now())
+
+  class Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, version])
+}
+
+// A gradebook column. An assignment gets a row only when it needs one; until
+// then the defaults below apply. While linked, the assignment's own title,
+// points and due date are used, and the copies here matter only if it is deleted.
+model GradeItem {
+  id           String    @id @default(cuid())
+  classId      String
+  assignmentId String?   @unique
+  title        String
+  maxPoints    Decimal?
+  dueAt        DateTime?
+  // A category key from the class's grading policy.
+  categoryKey  String?
+  visible      Boolean   @default(true)
+  counts       Boolean   @default(true)
+  extraCredit  Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  class      Class        @relation(fields: [classId], references: [id], onDelete: Cascade)
+  assignment Assignment?  @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+  entries    ScoreEntry[]
+
+  @@index([classId])
+}
+
+enum ScoreEntryKind {
+  SCORE
+  EXCUSE
+  UNEXCUSE
+}
+
+// Append-only score history; a database trigger rejects updates. Submission
+// scores still live in Grade and are recorded here too. Teacher-only.
+model ScoreEntry {
+  id                String         @id @default(cuid())
+  // Decides which entry is latest. Timestamps can tie.
+  sequence          Int            @unique @default(autoincrement())
+  gradeItemId       String
+  studentId         String
+  kind              ScoreEntryKind
+  // For SCORE. Null points clear an earlier score; they never mean zero.
+  points            Decimal?
+  maxPoints         Decimal?
+  returned          Boolean        @default(false)
+  previousPoints    Decimal?
+  previousMaxPoints Decimal?
+  reason            String?        @db.Text
+  // Plain id with no foreign key, so history outlives the author's account.
+  actorId           String
+  createdAt         DateTime       @default(now())
+
+  gradeItem GradeItem @relation(fields: [gradeItemId], references: [id], onDelete: Cascade)
+  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([gradeItemId, studentId, sequence])
+  @@index([studentId])
 }
 
 model Comment {

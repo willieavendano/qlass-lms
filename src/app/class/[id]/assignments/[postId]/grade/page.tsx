@@ -27,6 +27,7 @@ export default function GradePage({
   const [saving, setSaving] = useState(false);
   const [points, setPoints] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [reason, setReason] = useState("");
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/assignments/${params.postId}/submissions`);
@@ -41,6 +42,7 @@ export default function GradePage({
   }, [load]);
 
   useEffect(() => {
+    setReason("");
     if (selected?.submission?.grade) {
       setPoints(String(selected.submission.grade.points ?? ""));
       setFeedback(selected.submission.grade.feedback ?? "");
@@ -62,6 +64,7 @@ export default function GradePage({
           points: points ? Number(points) : undefined,
           feedback,
           returnToStudent,
+          reason: reason.trim() || undefined,
         }),
       });
       if (!res.ok) {
@@ -133,6 +136,12 @@ export default function GradePage({
                     onChange={(e) => setFeedback(e.target.value)}
                   />
                 </div>
+                {selected.submission.grade?.returnedAt && (
+                  <label className="block text-sm font-medium">
+                    Reason for the change (teachers only)
+                    <Input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} className="mt-1" />
+                  </label>
+                )}
                 <div className="flex gap-2">
                   <Button disabled={saving} onClick={() => saveGrade(false)}>Save grade</Button>
                   {selected.submission.grade?.returnedAt && <span className="text-xs self-center">Edits stay private until returned.</span>}

@@ -20,7 +20,7 @@ These features are implemented locally. See the [deployment procedure](deploymen
 | QL-05 | Saved revisions, stale-edit rejection, atomic posting with receipt and in-app notifications | Immediate email remains best-effort after commit. Durable email retries are pending. |
 | QL-06–09 | Manual and AI drafts, recent runs, classwork groups, release review, separate material view | Run the worker separately. Review the first pilot curriculum with a teacher before placing it. |
 
-The grade CSV is a points-based reconciliation aid. Official records stay in the existing school system. No private curriculum, live school data or external AI provider is required for the [integration test](../tests/workbench.integration.mjs).
+The grade CSV is a reconciliation aid: its original columns are a points ratio, and the columns after them apply the class [grading policy](gradebook.md). Official records stay in the existing school system. No private curriculum, live school data or external AI provider is required for the [integration test](../tests/workbench.integration.mjs).
 
 ## Local rollout order
 

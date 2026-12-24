@@ -6,17 +6,20 @@ import { readReturnedGrade, returnedGradeSelect } from "@/lib/returned-grade";
 import { requireClassAccess } from "@/lib/permissions";
 import {
   buildGradebookCsv,
+  calculatedColumns,
   type GradebookStudent,
   type GradebookAssignment,
   type GradeLookup,
 } from "@/lib/gradebook";
+import { loadGradebook } from "@/lib/gradebook-service";
 
 /**
  * Teacher-facing gradebook export. Returns a CSV matrix of students (rows) ×
  * published assignments (columns), plus a running overall percentage of the
  * work explicitly returned to each student. Intended for reconciling into a
  * school's official gradebook, which stays the system of record during the
- * pilot.
+ * pilot. The columns after "Overall %" apply the class grading policy; the
+ * ones before it keep their original points-ratio meaning.
  */
 export async function GET(
   _req: Request,
@@ -88,7 +91,12 @@ export async function GET(
     grades.set(post.id, inner);
   }
 
-  const csv = buildGradebookCsv(students, assignments, grades);
+  const csv = buildGradebookCsv(
+    students,
+    assignments,
+    grades,
+    calculatedColumns(await loadGradebook(klass.id))
+  );
 
   const slug =
     klass.name

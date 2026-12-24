@@ -2,10 +2,12 @@ import { describe, it, expect } from "vitest";
 import {
   csvCell,
   buildGradebookCsv,
+  calculatedColumns,
   type GradebookStudent,
   type GradebookAssignment,
   type GradeLookup,
 } from "./gradebook";
+import { DEFAULT_POLICY } from "./grading-policy";
 
 describe("csvCell", () => {
   it("passes simple values through", () => {
@@ -70,5 +72,41 @@ describe("buildGradebookCsv", () => {
 
   it("ends with a trailing CRLF", () => {
     expect(buildGradebookCsv(students, assignments, lookup())).toMatch(/\r\n$/);
+  });
+});
+
+describe("calculated columns", () => {
+  const students = [{ id: "s1", name: "Ada Lovelace", email: "ada@example.edu" }];
+  const item = {
+    maxPoints: 10, categoryKey: null, counts: true, visible: true, extraCredit: false, dueAt: null, issues: [],
+  };
+  const cell = { counted: false, notes: [], points: null, maxPoints: null, draft: null, fromSubmission: false };
+  const extra = calculatedColumns({
+    asOf: new Date(),
+    policy: { version: 2, rules: { ...DEFAULT_POLICY, categories: [{ key: "k", name: "Lab", weight: "100" }] } },
+    items: [
+      { ...item, id: "a1", assignmentId: "a1", postId: "p1", title: "Essay" },
+      { ...item, id: "m1", assignmentId: null, postId: null, title: "Paper test" },
+    ],
+    students: [{
+      ...students[0], overall: "90.0", withheld: [],
+      categories: [{ key: "k", name: "Lab", weight: "100", effectiveWeight: "100.0", percent: "90.0", countedItems: 1 }],
+      cells: [
+        { ...cell, itemId: "a1", state: "NOT_RETURNED", draft: { points: 4.25, maxPoints: 10 } },
+        { ...cell, itemId: "m1", state: "SCORED", counted: true, points: "9", maxPoints: "10" },
+      ],
+    }],
+  });
+
+  it("follow the original columns without changing them", () => {
+    const assignments = [{ id: "a1", title: "Essay", points: 10 }];
+    const before = buildGradebookCsv(students, assignments, new Map()).split("\r\n");
+    const after = buildGradebookCsv(students, assignments, new Map(), extra).split("\r\n");
+    expect(after[0]).toBe(before[0] + ",Paper test (/10),Lab % (weight 100),Calculated %,Calculation notes,Policy version");
+    expect(after[1]).toBe(before[1] + ",9,90.0%,90.0%,Not returned: Essay,2");
+  });
+
+  it("name an unreturned score without its value", () => {
+    expect(JSON.stringify(Array.from(extra.rows))).not.toContain("4.25");
   });
 });
