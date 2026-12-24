@@ -14,7 +14,7 @@ MIT License · Next.js 14 · PostgreSQL · Prisma · NextAuth
 - **Submissions** — Turn in / unsubmit with late flags
 - **Grading** — Teacher queue, inline grades, return to student
 - **Notifications** — In-app bell with unread counts
-- **Admin** — User list, suspend, system settings stub
+- **Admin** — User list, deactivation, privacy contact and alpha notice, log of account changes and exports
 - **Storage** — Local uploads, AWS S3, or Supabase Storage
 
 ## Quick start (< 5 minutes)
@@ -104,6 +104,10 @@ docker compose --profile full up -d
 ### Teacher workbench
 
 See the [implementation notes](docs/workbench-implementation.md) for the draft, release and grading workflow, verification and outstanding work.
+
+### Privacy and data handling
+
+See [docs/privacy.md](docs/privacy.md) for what is stored and logged, exports, deactivation and disposal. During alpha, keep the school's official gradebook as the source of record.
 
 ### Vercel + Supabase (reference hosted setup)
 

@@ -34,7 +34,7 @@ export type OutgoingEmail = {
  *  (request handlers) are never failed by the mail server. */
 export async function sendEmail(msg: OutgoingEmail): Promise<boolean> {
   if (!isEmailConfigured()) {
-    console.warn(`[email] SMTP not configured; skipping "${msg.subject}" to ${msg.to}`);
+    console.warn("[email] SMTP not configured; message skipped");
     return false;
   }
   try {
@@ -44,7 +44,9 @@ export async function sendEmail(msg: OutgoingEmail): Promise<boolean> {
     });
     return true;
   } catch (e) {
-    console.error(`[email] failed to send "${msg.subject}" to ${msg.to}:`, e);
+    // Mail errors can quote the recipient, so log only the transport's code.
+    const code = (e as { code?: unknown } | null)?.code;
+    console.error("[email] send failed:", typeof code === "string" ? code : "unknown error");
     return false;
   }
 }

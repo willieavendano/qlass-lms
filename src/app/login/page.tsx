@@ -90,6 +90,11 @@ export default function LoginPage() {
               Register
             </Link>
           </p>
+          <p className="mt-2 text-center text-sm">
+            <Link href="/privacy" className="text-slate-500 hover:underline dark:text-slate-400">
+              Privacy and data
+            </Link>
+          </p>
         </CardContent>
       </Card>
     </div>

@@ -8,8 +8,8 @@ The first alpha target is a bounded full-workflow pilot with one real class and 
 - Database backups are enabled.
 - Demo import works before real Google OAuth import.
 - Teacher/admin accounts are confirmed.
-- Privacy notice and support contact are visible.
-- Export/delete path is documented.
+- An admin has set the privacy contact at Admin → Privacy & alpha, alpha mode is on, and `/privacy` shows the contact while signed out.
+- The people running the pilot have read the [export, deactivation and disposal guide](privacy.md), and the school has answered its open questions or accepted that they are open.
 
 ## Pilot shape
 

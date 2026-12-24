@@ -85,6 +85,12 @@ Pilot success bar = "two weeks, no data loss." Backups are mandatory.
 
 ---
 
+## 6. Privacy contact and alpha mode
+
+After the first admin signs in, open Admin → Privacy & alpha, set the contact and leave alpha mode on. Check `/privacy` in a signed-out window. See [privacy.md](privacy.md) for export, deactivation and class disposal.
+
+---
+
 ## Verification
 
 - **Migrations:** `prisma migrate status` reports up to date on both local and prod; a deploy runs `migrate deploy` with no `CREATE TABLE` errors.

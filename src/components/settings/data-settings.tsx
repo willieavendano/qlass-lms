@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { signOut } from "next-auth/react";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,10 @@ export function DataSettings({ email }: { email: string }) {
         <div>
           <h2 className="font-display text-lg font-semibold tracking-tight">Your data</h2>
           <p className="text-sm text-slate-500">
-            Download a copy of everything Qlass stores about you, or delete your account.
+            Download a copy of your data, or delete your account.{" "}
+            <Link href="/privacy#export" className="text-teal-700 underline dark:text-teal-400">
+              What the copy includes
+            </Link>
           </p>
         </div>
 
@@ -53,8 +57,10 @@ export function DataSettings({ email }: { email: string }) {
           <p className="text-sm font-medium text-red-700">Delete account</p>
           <p className="text-sm text-slate-500">
             This permanently removes your account, submissions, comments, and
-            notifications. Classes you solely own must be empty first. Type your
-            email to confirm.
+            notifications. If other people&apos;s work depends on your account, it
+            cannot be deleted, but an admin can{" "}
+            <Link href="/privacy#delete" className="underline">deactivate it</Link>.
+            Type your email to confirm.
           </p>
           <Input
             type="email"
@@ -69,7 +75,12 @@ export function DataSettings({ email }: { email: string }) {
           >
             {deleting ? "Deleting…" : "Permanently delete my account"}
           </Button>
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-red-600">
+              {error}{" "}
+              <Link href="/privacy#contact" className="underline">Who to contact</Link>
+            </p>
+          )}
         </form>
       </CardContent>
     </Card>

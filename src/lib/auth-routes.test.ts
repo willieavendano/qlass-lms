@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(db),
   accountChange: { create: vi.fn() },
+  class: { count: vi.fn() },
   user: {
     findUnique: vi.fn(),
     findMany: vi.fn(),
@@ -145,5 +146,24 @@ describe("PATCH /api/admin/users/[id]", () => {
     expect(args.data).toEqual({ systemRole: "TEACHER", suspended: false });
     expect(args.select).toBe(ADMIN_USER_SELECT);
     expect(ADMIN_USER_SELECT).not.toHaveProperty("passwordHash");
+  });
+
+  it("audits a deactivation and reports classes left without a teacher", async () => {
+    asAdmin();
+    db.user.findUnique
+      .mockResolvedValueOnce({ systemRole: "ADMIN", suspended: false })
+      .mockResolvedValue({ systemRole: "TEACHER", suspended: false });
+    db.user.update.mockResolvedValue({ id: "u1", systemRole: "TEACHER", suspended: true });
+    db.class.count.mockResolvedValue(2);
+    const res = await patch("u1", { suspended: true });
+    expect(await res.json()).toMatchObject({ user: { suspended: true }, classesWithoutTeacher: 2 });
+    expect(db.accountChange.create).toHaveBeenCalledWith({
+      data: {
+        actorId: "admin1",
+        targetId: "u1",
+        before: { systemRole: "TEACHER", suspended: false },
+        after: { systemRole: "TEACHER", suspended: true },
+      },
+    });
   });
 });

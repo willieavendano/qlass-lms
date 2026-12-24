@@ -30,6 +30,8 @@ export type ExportSubmission = {
   id: string;
   status: string;
   turnedInAt: Date | null;
+  textResponse: string | null;
+  linkUrl: string | null;
   assignmentTitle: string | null;
   classId: string;
   grade: { points: number | null; maxPoints: number | null; feedback: string | null } | null;

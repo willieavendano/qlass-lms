@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { readReturnedGrade, returnedGradeSelect } from "@/lib/returned-grade";
 import { requireClassAccess } from "@/lib/permissions";
+import { recordDataExport } from "@/lib/audit";
 import {
   buildGradebookCsv,
   type GradebookStudent,
@@ -89,6 +90,9 @@ export async function GET(
   }
 
   const csv = buildGradebookCsv(students, assignments, grades);
+
+  // Audited before release: if this write fails, nothing is downloaded.
+  await recordDataExport(session.user.id, "CLASS_GRADES", klass.id);
 
   const slug =
     klass.name

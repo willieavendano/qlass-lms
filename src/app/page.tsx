@@ -84,6 +84,9 @@ export default function LandingPage() {
       <footer className="border-t border-slate-200/70 px-4 py-8 dark:border-slate-800">
         <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2 text-sm text-slate-500 sm:flex-row">
           <p>MIT License · Built for educators, by educators</p>
+          <Link href="/privacy" className="underline underline-offset-2 hover:text-teal-700">
+            Privacy and data
+          </Link>
           <p className="font-display font-medium text-slate-600 dark:text-slate-400">
             qlass.ai
           </p>

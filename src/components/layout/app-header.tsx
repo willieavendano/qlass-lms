@@ -78,7 +78,11 @@ export function AppHeader() {
                   )}
                 </Button>
               </Link>
-              <div className="mx-1 hidden items-center gap-2 sm:flex">
+              <Link
+                href="/settings"
+                aria-label="Account settings"
+                className="mx-1 flex items-center gap-2 rounded-full hover:opacity-80"
+              >
                 <Avatar>
                   {session.user.image && (
                     <AvatarImage
@@ -93,7 +97,7 @@ export function AppHeader() {
                 <span className="hidden max-w-[120px] truncate text-sm text-slate-600 md:inline dark:text-slate-400">
                   {session.user.name ?? session.user.email}
                 </span>
-              </div>
+              </Link>
               <Button variant="outline" size="sm" onClick={() => signOut({ callbackUrl: "/" })}>
                 Sign out
               </Button>

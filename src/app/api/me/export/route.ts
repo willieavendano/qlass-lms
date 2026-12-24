@@ -3,10 +3,14 @@ import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { readReturnedGrade, returnedGradeSelect } from "@/lib/returned-grade";
 import { buildUserExport } from "@/lib/export";
+import { recordDataExport } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
-/** Downloads everything Qlass stores about the signed-in user as JSON. */
+/**
+ * Downloads the signed-in user's own data as JSON. Not everything: see
+ * docs/privacy.md for what is left out. Grades appear only once returned.
+ */
 export async function GET() {
   const session = await requireSession();
   if (session instanceof Response) return session;
@@ -52,6 +56,8 @@ export async function GET() {
           id: true,
           status: true,
           turnedInAt: true,
+          textResponse: true,
+          linkUrl: true,
           assignment: { select: { post: { select: { title: true, classId: true } } } },
           grade: { select: returnedGradeSelect },
           attachments: { select: { fileName: true, mimeType: true, size: true } },
@@ -76,6 +82,8 @@ export async function GET() {
       id: s.id,
       status: s.status,
       turnedInAt: s.turnedInAt,
+      textResponse: s.textResponse,
+      linkUrl: s.linkUrl,
       assignmentTitle: s.assignment.post.title,
       classId: s.assignment.post.classId,
       grade: readReturnedGrade(s.grade),
@@ -87,9 +95,13 @@ export async function GET() {
     ),
   });
 
+  // Audited before release: if this write fails, nothing is downloaded.
+  await recordDataExport(userId, "ACCOUNT", userId);
+
   return new NextResponse(JSON.stringify(doc, null, 2), {
     headers: {
       "Content-Type": "application/json",
+      "Cache-Control": "private, no-store",
       "Content-Disposition": `attachment; filename="qlass-export-${
         new Date().toISOString().slice(0, 10)
       }.json"`,
