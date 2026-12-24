@@ -3,6 +3,7 @@
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkAccountDeletion } from "./account-deletion-flow.mjs";
 import { checkCurriculum } from "./curriculum-flow.mjs";
 import { checkExport } from "./export-flow.mjs";
 import { checkRecords } from "./records-flow.mjs";
@@ -157,6 +158,7 @@ test("teacher review → private save → release → submission → returned gr
   await checkCurriculum({ db, teacher, teach, learn, id, drafts, base, origin });
   await checkExport({ teach, learn, builds, uploadDir, drafts });
   await checkRecords({ db, admin, teach, learn, origin, student });
+  await checkAccountDeletion({ db, actor });
   const release = { updatedAt: hidden.post.updatedAt, publish: true };
   await learn(hiddenPath, "PATCH", release, 403);
   await teach(hiddenPath, "PATCH", release);

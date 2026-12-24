@@ -98,6 +98,8 @@ before real student data.
      `409` listing them (transfer or remove members first).
   2. `Grade` rows the user authored (`graderId`) outside their solely-owned
      empty classes → `409` (deleting them would destroy students' grades).
+     The same applies to posts the user authored in surviving classes that hold
+     other people's comments, submissions or files (deleting a post cascades).
   3. Otherwise, in one transaction: delete solely-owned empty classes
      (cascade), re-parent comment replies whose parent the user authored,
      then delete the user's comments, submissions (grades cascade),
