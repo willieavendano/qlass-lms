@@ -451,8 +451,61 @@ model UnitRevision {
   version   DateTime
   drafts    Json
   run       AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  colleagueReviews ColleagueReview[]
 
   @@unique([runId, version])
+}
+
+enum ColleagueReviewState {
+  REQUESTED
+  CHANGES_REQUESTED
+  APPROVED
+  WITHDRAWN
+}
+
+// Optional advice from a named colleague on one exact UnitRevision. This is not
+// the release gate: publishing never reads it, and nothing here writes AgentRun.
+// User ids are plain columns so the decision record survives account removal.
+model ColleagueReview {
+  id          String               @id @default(cuid())
+  revisionId  String
+  requesterId String
+  reviewerId  String
+  state       ColleagueReviewState @default(REQUESTED)
+  // Objectives and provenance as they stood for this version. AgentRun.outline
+  // can be replaced later, so it is copied rather than referenced.
+  context     Json
+  // "revisionId:reviewerId" while the reviewer has access, else null. Makes a
+  // repeated request return the first one.
+  openKey     String?              @unique
+  decidedAt   DateTime?
+  // Set when a teacher ends the reviewer's access. A decision keeps its state.
+  closedAt    DateTime?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  revision UnitRevision           @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  events   ColleagueReviewEvent[]
+
+  @@index([revisionId])
+  @@index([reviewerId, closedAt])
+}
+
+// Append-only history. The unique key makes each event, and the notification
+// written in the same transaction, happen once even when a request is retried.
+model ColleagueReviewEvent {
+  id        String   @id @default(cuid())
+  reviewId  String
+  key       String
+  kind      String // REQUESTED | COMMENTED | APPROVED | CHANGES_REQUESTED | WITHDRAWN | ACCESS_ENDED
+  actorId   String
+  body      String?  @db.Text
+  createdAt DateTime @default(now())
+
+  review ColleagueReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@unique([reviewId, key])
+  @@index([reviewId, createdAt])
 }
 
 // Retain the minimal decision record even after an account is removed.

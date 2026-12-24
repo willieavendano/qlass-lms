@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { ColleagueReviewPanel } from "@/components/class/colleague-review-panel";
 import {
   UnitDraftEditor,
   blankDrafts,
@@ -26,6 +27,7 @@ import {
   type DraftErrors,
   type UnitDrafts,
 } from "@/components/class/unit-draft-editor";
+import { reviewSummaryLabel, type ReviewSummary } from "@/lib/unit-review";
 
 type Outline = {
   title: string;
@@ -46,7 +48,10 @@ type Run = {
   input?: { topic?: string } | null;
   outline?: Outline | null;
   drafts?: unknown;
+  /** The AI reviewer's advisory notes. */
   review?: Review | null;
+  /** A colleague's review; present in the saved units list only. */
+  colleagueReview?: ReviewSummary | null;
   error?: string | null;
   createdAt?: string;
   updatedAt: string;
@@ -601,7 +606,14 @@ export function BuildWithAi({
                             </p>
                           )}
                         </div>
-                        <StatusFlag status={r.status} />
+                        <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
+                          <StatusFlag status={r.status} />
+                          {r.colleagueReview && (
+                            <span className="max-w-36 text-xs text-slate-500 sm:max-w-none">
+                              {reviewSummaryLabel(r.colleagueReview)}
+                            </span>
+                          )}
+                        </div>
                       </>
                     );
                     return (
@@ -764,6 +776,16 @@ export function BuildWithAi({
                 </div>
                 <p className="text-xs text-slate-500">The Markdown download stays on your device. Review the text before sharing it with a model.</p>
               </div>
+            )}
+
+            {run && (
+              <ColleagueReviewPanel
+                key={run.id}
+                runsPath={base}
+                runId={run.id}
+                version={run.updatedAt}
+                canRequest={!dirty && !published && busy === null}
+              />
             )}
 
             {outline && (
