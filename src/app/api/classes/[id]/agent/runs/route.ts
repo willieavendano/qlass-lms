@@ -7,6 +7,7 @@ import { requireClassAccess } from "@/lib/permissions";
 import { loadAiConfig } from "@/lib/ai";
 import { buildInputSchema, unitDraftsSchema } from "@/lib/agent/schemas";
 import { validateWorkerProvider } from "@/lib/agent/worker-policy";
+import { reviewSummaries } from "@/lib/unit-review-service";
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   const session = await requireSession();
@@ -93,5 +94,10 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     take: 21,
     omit: { leaseToken: true, leaseExpiresAt: true, reviewCompleted: true },
   });
-  return NextResponse.json({ runs: runs.slice(0, 20), nextCursor: runs.length > 20 ? runs[19].id : null });
+  const page = runs.slice(0, 20);
+  const reviews = await reviewSummaries(page);
+  return NextResponse.json({
+    runs: page.map((run) => ({ ...run, colleagueReview: reviews.get(run.id) ?? null })),
+    nextCursor: runs.length > 20 ? runs[19].id : null,
+  });
 }

@@ -30,6 +30,8 @@ The grade CSV is a points-based reconciliation aid. Official records stay in the
    the sample against two sections. Review dates in each saved draft.
 3. Open a saved version to [print or export a lesson](lesson-exports.md).
    OpenMAIC is optional and runs separately.
+   A teacher can also ask for an optional [colleague review](colleague-review.md)
+   of that exact version. It does not replace the review before release.
 4. In Admin, use [Student and staff records](records.md) with synthetic people.
    This version supports one school per deployment. School approval, retention
    rules and finer staff permissions remain open before real records are used.

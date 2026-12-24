@@ -14,6 +14,7 @@ const schema = z.object({ confirmEmail: z.string().email() });
  *  - grades the user gave in classes that survive the deletion
  *  - posts the user wrote in those classes that hold other people's
  *    comments, submissions or files
+ *  - units the user built in those classes that have colleague review history
  *
  *  Known limitation: uploaded storage objects are not garbage-collected yet
  *  (attachment rows are deleted; the storage layer has no delete primitive).
@@ -101,6 +102,26 @@ export async function DELETE(req: Request) {
         {
           error:
             "Other people have comments, submissions or files on posts you wrote in classes that would remain. Ask an admin to delete your account.",
+        },
+        { status: 409 }
+      );
+    }
+
+    // Units cascade to their review history, which holds a colleague's words.
+    const reviewedUnits = await prisma.agentRun.count({
+      where: {
+        userId,
+        classId: { notIn: plan.removableClassIds },
+        revisions: {
+          some: { colleagueReviews: { some: { events: { some: { actorId: { not: userId } } } } } },
+        },
+      },
+    });
+    if (reviewedUnits > 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Units you built in classes that would remain have colleague review history, so your account cannot be deleted. Ask an admin to deactivate it instead. An admin cannot deactivate their own account, so a second admin has to do it.",
         },
         { status: 409 }
       );

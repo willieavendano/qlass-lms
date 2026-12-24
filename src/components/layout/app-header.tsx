@@ -48,6 +48,14 @@ export function AppHeader() {
               >
                 Classes
               </Link>
+              {(session.user.systemRole === "ADMIN" || session.user.systemRole === "TEACHER") && (
+                <Link
+                  href="/reviews"
+                  className="hidden px-3 py-2 text-sm text-slate-600 hover:text-teal-700 sm:inline dark:text-slate-300"
+                >
+                  Reviews
+                </Link>
+              )}
               {session.user.systemRole === "ADMIN" && (
                 <Link
                   href="/admin"
