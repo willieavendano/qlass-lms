@@ -54,6 +54,8 @@ export function classDetailSelectForRole(role: ClassRole): Prisma.ClassSelect {
     return {
       ...classBaseSelect,
       categories: {
+        // Topic names can give away hidden classwork.
+        where: { posts: { some: { status: PostStatus.PUBLISHED } } },
         orderBy: { order: "asc" },
         select: categoryPublicSelect,
       },

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { SystemRole } from "@prisma/client";
+import { ClassRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { requireSession } from "@/lib/auth";
+import { requireImporter } from "./guard";
 import { getClassroomClient, GoogleNotConnectedError } from "@/lib/google";
 import { isDemoMode, listDemoCourses } from "@/lib/classroom-demo";
 
@@ -11,14 +11,8 @@ import { isDemoMode, listDemoCourses } from "@/lib/classroom-demo";
  * flagging which have already been imported into Qlass.
  */
 export async function GET() {
-  const session = await requireSession();
-  if (session instanceof Response) return session;
-  if (
-    session.user.systemRole !== SystemRole.TEACHER &&
-    session.user.systemRole !== SystemRole.ADMIN
-  ) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  const userId = await requireImporter();
+  if (userId instanceof Response) return userId;
 
   const courses: {
     id: string;
@@ -34,7 +28,7 @@ export async function GET() {
   } else {
     let classroom;
     try {
-      classroom = await getClassroomClient(session.user.id);
+      classroom = await getClassroomClient(userId);
     } catch (e) {
       if (e instanceof GoogleNotConnectedError) {
         return NextResponse.json({ reason: e.reason }, { status: 409 });
@@ -72,9 +66,13 @@ export async function GET() {
   }
 
   try {
-    // Mark already-imported courses.
+    // Mark courses already imported into a class this user teaches. A class
+    // someone else imported is reported by the preview, without its id.
     const imported = await prisma.class.findMany({
-      where: { googleCourseId: { in: courses.map((c) => c.id) } },
+      where: {
+        googleCourseId: { in: courses.map((c) => c.id) },
+        memberships: { some: { userId, role: { in: [ClassRole.OWNER, ClassRole.TEACHER] } } },
+      },
       select: { id: true, googleCourseId: true },
     });
     const importedByCourse = new Map(

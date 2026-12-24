@@ -1,18 +1,11 @@
-import {
-  ClassRole,
-  PostStatus,
-  PostType,
-  SubmissionStatus,
-  SystemRole,
-} from "@prisma/client";
-import { prisma } from "@/lib/db";
-import { generateUniqueJoinCode } from "@/lib/utils";
-import type { ImportCounts, ImportResult } from "@/lib/classroom-import";
+import type { ImportOptions } from "@/lib/classroom-import-types";
+import { ImportFailure, type ClassroomSource, type CourseSnapshot, type SnapshotFile } from "@/lib/classroom-source";
 
 /**
  * Keyless demo mode. When CLASSROOM_DEMO_MODE=true, the import flow bypasses
  * Google entirely and uses the fixtures below — so the feature can be shown end
- * to end (real classes are created in the DB) without OAuth credentials.
+ * to end (real classes are created in the DB) without OAuth credentials. The
+ * fixtures go through the same dry run, import and log as a Google course.
  */
 export function isDemoMode(): boolean {
   return process.env.CLASSROOM_DEMO_MODE === "true";
@@ -26,6 +19,7 @@ type DemoWork = {
   topic: string;
   points: number;
   dueInDays: number | null;
+  files?: SnapshotFile[];
 };
 type DemoCourse = {
   id: string;
@@ -62,6 +56,7 @@ export const DEMO_COURSES: DemoCourse[] = [
         topic: "Cells",
         points: 50,
         dueInDays: 5,
+        files: [{ id: "demo-file-organelles", name: "Organelle checklist.txt" }],
       },
       {
         id: "demo-bio-w2",
@@ -147,224 +142,76 @@ export function listDemoCourses() {
   }));
 }
 
-function emptyCounts(): ImportCounts {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function demoSnapshot(course: DemoCourse, options: ImportOptions): CourseSnapshot {
+  // Whole days, so a dry run and its confirm see the same due dates.
+  const today = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+  const topicId = (name: string) => `${course.id}-topic-${course.topics.indexOf(name)}`;
   return {
-    teachers: 0,
-    students: 0,
-    categories: 0,
-    assignments: 0,
-    announcements: 0,
-    submissions: 0,
-    grades: 0,
-    attachments: 0,
-    attachmentErrors: 0,
+    id: course.id,
+    name: course.name,
+    section: course.section,
+    description: course.descriptionHeading,
+    selfGoogleId: null,
+    topics: course.topics.map((name) => ({ id: topicId(name), name })),
+    people: options.importStudents
+      ? course.students.map((s) => ({
+          googleUserId: `demo-user-${s.email}`,
+          email: s.email,
+          name: s.name,
+          image: null,
+          role: "STUDENT" as const,
+        }))
+      : [],
+    work: options.importCoursework
+      ? course.coursework.map((work) => ({
+          id: work.id,
+          title: work.title,
+          description: work.description,
+          topicId: topicId(work.topic),
+          dueDate: work.dueInDays == null ? null : new Date(today + (work.dueInDays + 1) * DAY_MS - 60_000).toISOString(),
+          points: work.points,
+          linkUrl: null,
+          youtubeUrl: null,
+          createdAt: null,
+          extraLinks: 0,
+          files: work.files ?? [],
+          // The first two students have turned in; the first is graded.
+          submissions: options.importSubmissions
+            ? course.students.slice(0, 2).map((s, i) => ({
+                id: `${work.id}-sub-${i}`,
+                googleUserId: `demo-user-${s.email}`,
+                turnedIn: true,
+                turnedInAt: new Date(today).toISOString(),
+                grade: i === 0 ? Math.round(work.points * 0.9) : null,
+                files: [],
+              }))
+            : [],
+          submissionsError: null,
+        }))
+      : [],
+    announcements: options.importAnnouncements
+      ? course.announcements.map((text, i) => ({
+          id: `${course.id}-ann-${i}`,
+          text,
+          linkUrl: null,
+          youtubeUrl: null,
+          createdAt: null,
+          extraLinks: 0,
+          files: [],
+        }))
+      : [],
   };
 }
 
-/**
- * Import one demo course into the DB. Mirrors importCourse's shape and is
- * idempotent (keyed on the demo googleCourseId), so re-running updates in place.
- */
-export async function importDemoCourse(
-  userId: string,
-  courseId: string
-): Promise<ImportResult> {
-  const counts = emptyCounts();
-  const course = DEMO_COURSES.find((c) => c.id === courseId);
-  if (!course) {
-    return { courseId, status: "failed", error: "Unknown demo course", counts };
-  }
-
-  try {
-    // --- Class (idempotent on googleCourseId) ---
-    const existing = await prisma.class.findUnique({
-      where: { googleCourseId: courseId },
-      select: { id: true },
-    });
-    const wasUpdate = existing !== null;
-
-    let classId: string;
-    if (existing) {
-      classId = existing.id;
-      await prisma.class.update({
-        where: { id: existing.id },
-        data: {
-          name: course.name,
-          section: course.section,
-          description: course.descriptionHeading,
-        },
-      });
-    } else {
-      const joinCode = await generateUniqueJoinCode(
-        async (code) =>
-          (await prisma.class.findUnique({ where: { joinCode: code } })) !==
-          null
-      );
-      const created = await prisma.class.create({
-        data: {
-          name: course.name,
-          section: course.section,
-          description: course.descriptionHeading,
-          joinCode,
-          ownerId: userId,
-          googleCourseId: courseId,
-        },
-        select: { id: true },
-      });
-      classId = created.id;
-    }
-
-    // --- Owner membership ---
-    await prisma.classMembership.upsert({
-      where: { classId_userId: { classId, userId } },
-      create: { classId, userId, role: ClassRole.OWNER },
-      update: {},
-    });
-
-    // --- Students ---
-    const studentIds: string[] = [];
-    for (const s of course.students) {
-      const user = await prisma.user.upsert({
-        where: { email: s.email },
-        create: {
-          email: s.email,
-          name: s.name,
-          systemRole: SystemRole.STUDENT,
-        },
-        update: { name: s.name },
-        select: { id: true },
-      });
-      studentIds.push(user.id);
-      await prisma.classMembership.upsert({
-        where: { classId_userId: { classId, userId: user.id } },
-        create: { classId, userId: user.id, role: ClassRole.STUDENT },
-        update: {},
-      });
-      counts.students++;
-    }
-
-    // --- Topics -> categories ---
-    const categoryByName = new Map<string, string>();
-    let order = 0;
-    for (const topic of course.topics) {
-      const googleTopicId = `${courseId}-topic-${order}`;
-      const cat = await prisma.assignmentCategory.upsert({
-        where: { classId_googleTopicId: { classId, googleTopicId } },
-        create: { classId, name: topic, order: order++, googleTopicId },
-        update: { name: topic },
-        select: { id: true },
-      });
-      categoryByName.set(topic, cat.id);
-      counts.categories++;
-    }
-
-    // --- Coursework -> Post + Assignment, with a few submissions/grades ---
-    const now = Date.now();
-    for (const work of course.coursework) {
-      const dueDate =
-        work.dueInDays == null
-          ? null
-          : new Date(now + work.dueInDays * 24 * 60 * 60 * 1000);
-      const post = await prisma.post.upsert({
-        where: { googleCourseWorkId: work.id },
-        create: {
-          classId,
-          authorId: userId,
-          type: PostType.ASSIGNMENT,
-          status: PostStatus.PUBLISHED,
-          title: work.title,
-          content: work.description,
-          categoryId: categoryByName.get(work.topic) ?? null,
-          dueDate,
-          points: work.points,
-          publishedAt: new Date(),
-          googleCourseWorkId: work.id,
-          assignment: { create: { instructions: work.description } },
-        },
-        update: {
-          title: work.title,
-          content: work.description,
-          dueDate,
-          points: work.points,
-        },
-        select: { id: true, assignment: { select: { id: true } } },
-      });
-      counts.assignments++;
-
-      const assignmentId = post.assignment?.id;
-      if (assignmentId) {
-        // First two students have turned in; the first is graded.
-        for (let i = 0; i < Math.min(2, studentIds.length); i++) {
-          const studentId = studentIds[i];
-          const graded = i === 0;
-          const submission = await prisma.submission.upsert({
-            where: { assignmentId_studentId: { assignmentId, studentId } },
-            create: {
-              assignmentId,
-              studentId,
-              status: graded
-                ? SubmissionStatus.GRADED
-                : SubmissionStatus.TURNED_IN,
-              turnedInAt: new Date(),
-              googleSubmissionId: `${work.id}-sub-${i}`,
-            },
-            update: {},
-            select: { id: true },
-          });
-          counts.submissions++;
-          if (graded) {
-            await prisma.grade.upsert({
-              where: { submissionId: submission.id },
-              create: {
-                submissionId: submission.id,
-                graderId: userId,
-                points: Math.round(work.points * 0.9),
-                maxPoints: work.points,
-                returnedAt: new Date(),
-                returnedSnapshot: { points: Math.round(work.points * 0.9), maxPoints: work.points, feedback: null },
-              },
-              update: {},
-            });
-            counts.grades++;
-          }
-        }
-      }
-    }
-
-    // --- Announcements -> Post ---
-    let annIndex = 0;
-    for (const text of course.announcements) {
-      const googleAnnouncementId = `${courseId}-ann-${annIndex++}`;
-      await prisma.post.upsert({
-        where: { googleAnnouncementId },
-        create: {
-          classId,
-          authorId: userId,
-          type: PostType.ANNOUNCEMENT,
-          status: PostStatus.PUBLISHED,
-          title: text.slice(0, 80),
-          content: text,
-          publishedAt: new Date(),
-          googleAnnouncementId,
-        },
-        update: { content: text },
-      });
-      counts.announcements++;
-    }
-
-    return {
-      courseId,
-      status: wasUpdate ? "updated" : "imported",
-      classId,
-      className: course.name,
-      counts,
-    };
-  } catch (e) {
-    return {
-      courseId,
-      status: "failed",
-      error: e instanceof Error ? e.message : "Unknown error",
-      counts,
-    };
-  }
-}
+export const demoSource: ClassroomSource = {
+  async snapshot(courseId, options) {
+    const course = DEMO_COURSES.find((c) => c.id === courseId);
+    if (!course) throw new ImportFailure("Unknown demo course.");
+    return demoSnapshot(course, options);
+  },
+  async download(file) {
+    return { fileName: file.name, mimeType: "text/plain", buffer: Buffer.from("Sample file for the Classroom import demo.\n") };
+  },
+};

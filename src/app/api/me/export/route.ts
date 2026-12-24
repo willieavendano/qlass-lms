@@ -47,7 +47,8 @@ export async function GET() {
         },
       }),
       prisma.submission.findMany({
-        where: { studentId: userId },
+        // Work imported onto a hidden assignment would reveal its title.
+        where: { studentId: userId, assignment: { post: { status: "PUBLISHED" } } },
         select: {
           id: true,
           status: true,

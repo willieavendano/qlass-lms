@@ -60,10 +60,12 @@ export async function GET(
   const includeDraftsRequested =
     rawIncludeDrafts === "1" || rawIncludeDrafts === "true";
 
+  // `drafts=only` lists hidden posts by themselves; students get a 403.
+  const onlyDrafts = searchParams.get("drafts") === "only";
   const statuses = visibleStreamStatuses(
     membership.role,
-    includeDraftsRequested
-  );
+    includeDraftsRequested || onlyDrafts
+  ).filter((status) => !onlyDrafts || status === PostStatus.DRAFT);
   if (!statuses.length) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
@@ -82,15 +84,16 @@ export async function GET(
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     orderBy: includesDrafts
-      ? [{ publishedAt: "desc" }, { createdAt: "desc" }]
+      ? [{ publishedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }]
       : [{ publishedAt: "desc" }, { id: "desc" }],
     select: streamPostSelect,
   });
 
   let nextCursor: string | null = null;
   if (posts.length > limit) {
-    const next = posts.pop();
-    nextCursor = next?.id ?? null;
+    posts.pop();
+    // The next page starts after this post, so it must be the last one shown.
+    nextCursor = posts[posts.length - 1].id;
   }
 
   return NextResponse.json({ posts, nextCursor });

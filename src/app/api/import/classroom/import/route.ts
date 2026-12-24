@@ -1,65 +1,41 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { SystemRole } from "@prisma/client";
-import { requireSession } from "@/lib/auth";
-import { GoogleNotConnectedError } from "@/lib/google";
-import {
-  DEFAULT_OPTIONS,
-  importCourse,
-  type ImportResult,
-} from "@/lib/classroom-import";
-import { isDemoMode, importDemoCourse } from "@/lib/classroom-demo";
+import { getSource, importOptionsSchema, startImport } from "@/lib/classroom-import";
+import { truncateText } from "@/lib/upload-access";
+import { importErrorResponse, limitImports, requireImporter } from "../guard";
+
+export const maxDuration = 300;
 
 const schema = z.object({
-  courseIds: z.array(z.string()).min(1).max(20),
-  options: z
-    .object({
-      importStudents: z.boolean().optional(),
-      importAnnouncements: z.boolean().optional(),
-      importCoursework: z.boolean().optional(),
-      importSubmissions: z.boolean().optional(),
-      importGrades: z.boolean().optional(),
-      importAttachments: z.boolean().optional(),
-    })
-    .optional(),
+  courses: z
+    .array(
+      z.object({
+        courseId: z.string().min(1).max(100),
+        /** Shown in the log if the course cannot be read again. */
+        name: z.string().trim().min(1).max(5000).transform((name) => truncateText(name, 200)),
+        token: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+    )
+    .min(1)
+    .max(20)
+    .refine((courses) => new Set(courses.map((c) => c.courseId)).size === courses.length),
+  options: importOptionsSchema.default({}),
 });
 
 /**
- * POST /api/import/classroom/import
- * Imports the selected Google Classroom courses. Each course is imported
- * independently — one failure doesn't abort the batch.
+ * Import previewed courses as private drafts. Each course needs the token from
+ * its preview; one that changed since is reported and left unwritten.
  */
 export async function POST(req: Request) {
-  const session = await requireSession();
-  if (session instanceof Response) return session;
-  if (
-    session.user.systemRole !== SystemRole.TEACHER &&
-    session.user.systemRole !== SystemRole.ADMIN
-  ) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
+  const userId = await requireImporter();
+  if (userId instanceof Response) return userId;
+  const limited = limitImports("import", userId, 10);
+  if (limited) return limited;
   try {
-    const { courseIds, options } = schema.parse(await req.json());
-    const opts = { ...DEFAULT_OPTIONS, ...options };
-
-    const demo = isDemoMode();
-    const results: ImportResult[] = [];
-    for (const courseId of courseIds) {
-      results.push(
-        demo
-          ? await importDemoCourse(session.user.id, courseId)
-          : await importCourse(session.user.id, courseId, opts)
-      );
-    }
-    return NextResponse.json({ results });
-  } catch (e) {
-    if (e instanceof z.ZodError) {
-      return NextResponse.json({ error: e.errors }, { status: 400 });
-    }
-    if (e instanceof GoogleNotConnectedError) {
-      return NextResponse.json({ reason: e.reason }, { status: 409 });
-    }
-    return NextResponse.json({ error: "Import failed" }, { status: 500 });
+    const { courses, options } = schema.parse(await req.json());
+    const source = await getSource(userId);
+    return NextResponse.json({ run: await startImport(userId, courses, options, source) });
+  } catch (error) {
+    return importErrorResponse(error);
   }
 }

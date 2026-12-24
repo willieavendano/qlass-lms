@@ -8,6 +8,14 @@ const UUID_SEGMENT_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Shorten text without cutting an emoji in half. PostgreSQL cannot store half
+ * a surrogate pair, so `slice` would make the whole row unsaveable.
+ */
+export function truncateText(text: string, max: number): string {
+  return text.length <= max ? text : Array.from(text).slice(0, max).join("");
+}
+
+/**
  * Sanitize a user-supplied upload filename so it cannot introduce path
  * traversal, directory separators, hidden dot-files, or control characters.
  * Returns `null` if nothing safe remains.
@@ -21,10 +29,10 @@ export function sanitizeUploadFileName(raw: string): string | null {
     .replace(/[\x00-\x1f\x7f]/g, "")
     .replace(/\.\.+/g, ".")
     .replace(/^\.+/, "")
-    .trim()
-    .slice(0, 200);
-  if (!cleaned || cleaned === "." || cleaned === "..") return null;
-  return cleaned;
+    .trim();
+  const short = truncateText(cleaned, 200);
+  if (!short || short === "." || short === "..") return null;
+  return short;
 }
 
 /**
@@ -164,8 +172,13 @@ export function canDownloadAttachment(
 }
 
 export function safeContentDisposition(fileName: string): string {
-  const safe = (sanitizeUploadFileName(fileName) ?? "download")
+  const name = sanitizeUploadFileName(fileName) ?? "download";
+  const safe = name
     .replace(/["\\;\r\n]/g, "_")
     .replace(/[^\x20-\x7e]/g, "_");
-  return `attachment; filename="${safe || "download"}"`;
+  const plain = `attachment; filename="${safe || "download"}"`;
+  if (!/[^\x20-\x7e]/.test(name)) return plain;
+  // RFC 5987, so browsers save accented and non-Latin names as they were.
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  return `${plain}; filename*=UTF-8''${encoded}`;
 }

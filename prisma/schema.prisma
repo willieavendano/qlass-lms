@@ -90,6 +90,7 @@ model User {
   notifications Notification[]
   attachments   Attachment[]     @relation("UploadedBy")
   aiSetting     UserAiSetting?
+  classroomImports ClassroomImportRun[]
   agentRuns     AgentRun[]
 }
 
@@ -149,6 +150,7 @@ model Class {
   categories   AssignmentCategory[]
   courseMemory CourseMemory?
   agentRuns    AgentRun[]
+  classroomImports ClassroomImportCourse[]
 }
 
 model ClassMembership {
@@ -310,6 +312,8 @@ model Attachment {
   submissionId String?
   googleMaterialId String?
   driveFileId  String?
+  // Set by the Classroom import: one row per Drive file per post or submission.
+  importKey    String?  @unique
   createdAt    DateTime @default(now())
 
   uploader   User        @relation("UploadedBy", fields: [uploaderId], references: [id])
@@ -386,6 +390,71 @@ model CurriculumPlacement {
 
   @@unique([classId, curriculumKey, unitKey])
   @@index([importId])
+}
+
+// One confirmed Google Classroom import, or one retry of its failures.
+// Private to the teacher who ran it and removed with their account. Reasons
+// are fixed sentences: never raw errors, tokens or file contents.
+model ClassroomImportRun {
+  id          String    @id @default(cuid())
+  ownerId     String
+  options     Json
+  status      String    @default("RUNNING") // RUNNING | DONE | PARTIAL | FAILED
+  retryOfId   String?
+  // Refreshed while working. A run that goes quiet is settled as interrupted.
+  heartbeatAt DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  finishedAt  DateTime?
+
+  owner   User                    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  courses ClassroomImportCourse[]
+
+  @@index([ownerId, createdAt])
+  @@index([status, heartbeatAt])
+}
+
+model ClassroomImportCourse {
+  id             String  @id @default(cuid())
+  runId          String
+  position       Int
+  googleCourseId String
+  name           String
+  classId        String?
+  // True for a retry that may only touch the items listed under it.
+  itemsOnly      Boolean @default(false)
+  status         String  @default("PENDING") // PENDING | RUNNING | DONE | PARTIAL | FAILED | STALE | BLOCKED
+  counts         Json?
+  reason         String?
+  // What the teacher confirmed. A retry checks it until a class exists.
+  previewToken   String?
+  // Claimed once, so failures cannot be retried twice at the same time.
+  retriedInRunId String?
+  // The Google course id while running: one import per course at a time.
+  activeKey      String? @unique
+
+  run   ClassroomImportRun    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  class Class?                @relation(fields: [classId], references: [id], onDelete: SetNull)
+  items ClassroomImportItem[]
+
+  @@unique([runId, googleCourseId])
+  @@index([classId])
+}
+
+// Every attachment outcome, plus anything else that failed. Labels describe
+// student items by their assignment, never by student or file name.
+model ClassroomImportItem {
+  id        String  @id @default(cuid())
+  courseId  String
+  kind      String
+  parentId  String  @default("")
+  googleId  String
+  label     String
+  outcome   String  // PENDING | CREATED | SKIPPED | FAILED
+  reason    String?
+
+  course ClassroomImportCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, kind, parentId, googleId])
 }
 
 model CourseMemory {
