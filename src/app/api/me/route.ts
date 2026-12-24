@@ -12,6 +12,8 @@ const schema = z.object({ confirmEmail: z.string().email() });
  *  Refuses (409) when deletion would destroy other people's data:
  *  - classes the user solely owns that still have other members
  *  - grades the user gave in classes that survive the deletion
+ *  - posts the user wrote in those classes that hold other people's
+ *    comments, submissions or files
  *
  *  Known limitation: uploaded storage objects are not garbage-collected yet
  *  (attachment rows are deleted; the storage layer has no delete primitive).
@@ -76,6 +78,29 @@ export async function DELETE(req: Request) {
         {
           error:
             "You have posted grades in classes that would remain. Ask an admin to delete your account.",
+        },
+        { status: 409 }
+      );
+    }
+
+    // Deleting a post cascades to everything attached to it, so refuse when a
+    // surviving class would lose other people's comments, work or files.
+    const sharedPosts = await prisma.post.count({
+      where: {
+        authorId: userId,
+        classId: { notIn: plan.removableClassIds },
+        OR: [
+          { comments: { some: { authorId: { not: userId } } } },
+          { attachments: { some: { uploaderId: { not: userId } } } },
+          { assignment: { submissions: { some: { studentId: { not: userId } } } } },
+        ],
+      },
+    });
+    if (sharedPosts > 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Other people have comments, submissions or files on posts you wrote in classes that would remain. Ask an admin to delete your account.",
         },
         { status: 409 }
       );
