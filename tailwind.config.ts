@@ -1,5 +1,14 @@
 import type { Config } from "tailwindcss";
 
+// Every value below resolves to a variable in src/styles/tokens.css, which holds
+// the defaults. Themes in src/styles/themes/ redefine those variables.
+// The two notations are deliberate; see the note at the top of tokens.css.
+const channel = (name: string) => `rgba(var(--${name}), <alpha-value>)`;
+const white = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
+const SHADES = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
+const family = (name: string) =>
+  Object.fromEntries(SHADES.map((shade) => [shade, channel(`${name}-${shade}`)]));
+
 const config: Config = {
   darkMode: ["class"],
   content: [
@@ -10,38 +19,41 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        teal: {
-          50: "#f0fdfa",
-          100: "#ccfbf1",
-          200: "#99f6e4",
-          300: "#5eead4",
-          400: "#2dd4bf",
-          500: "#14b8a6",
-          600: "#0d9488",
-          700: "#0f766e",
-          800: "#115e59",
-          900: "#134e4a",
-          950: "#042f2e",
-        },
+        slate: family("slate"),
+        teal: family("teal"),
+        amber: family("amber"),
+        red: family("red"),
       },
+      // "White" is two jobs: the surface behind content, and text on a filled colour.
+      backgroundColor: { white: white("surface") },
+      ringOffsetColor: { white: white("surface") },
+      textColor: { white: white("on-accent") },
+      ringColor: {
+        teal: { 600: channel("focus-ring"), 400: channel("focus-ring-dark") },
+      },
+      ringWidth: { 2: "var(--focus-ring-width)" },
+      ringOffsetWidth: { 2: "var(--focus-ring-offset)" },
       fontFamily: {
-        sans: ["var(--font-geist-sans)", "system-ui", "sans-serif"],
-        mono: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
-        display: ["var(--font-fraunces)", "Georgia", "serif"],
-        "dm-serif": ["var(--font-dm-serif)", "Georgia", "serif"],
+        sans: ["var(--font-body)"],
+        mono: ["var(--font-mono)"],
+        display: ["var(--font-display)"],
+        "dm-serif": ["var(--font-accent)"],
       },
       borderRadius: {
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
-        "2xl": "calc(var(--radius) + 6px)",
+        DEFAULT: "var(--radius-xs)",
+        sm: "var(--radius-sm)",
+        md: "var(--radius-md)",
+        lg: "var(--radius-lg)",
+        xl: "var(--radius-xl)",
+        "2xl": "var(--radius-2xl)",
+        full: "var(--radius-full)",
       },
       boxShadow: {
-        soft: "0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.06)",
-        card: "0 1px 3px 0 rgb(15 23 42 / 0.06), 0 6px 16px -6px rgb(15 23 42 / 0.10)",
-        lifted:
-          "0 4px 16px -4px rgb(15 23 42 / 0.12), 0 12px 28px -10px rgb(15 23 42 / 0.14)",
+        soft: "var(--shadow-soft)",
+        card: "var(--shadow-card)",
+        lifted: "var(--shadow-lifted)",
       },
+      dropShadow: { sm: "var(--banner-text-shadow)" },
       keyframes: {
         "fade-in": {
           from: { opacity: "0" },

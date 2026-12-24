@@ -1,0 +1,5 @@
+[
+  { "slug": "studio", "label": "Studio" },
+  { "slug": "classroom", "label": "Classroom" },
+  { "slug": "registrar", "label": "Registrar" }
+]

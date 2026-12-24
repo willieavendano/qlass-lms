@@ -159,7 +159,9 @@ export default function DashboardPage() {
                 <article className="group h-full overflow-hidden rounded-2xl border border-slate-200/80 bg-white/95 shadow-soft transition-all duration-200 hover:-translate-y-1 hover:shadow-lifted dark:border-slate-800 dark:bg-slate-900/80">
                   <div
                     className="relative h-24 px-5 py-4"
+                    data-class-banner="card"
                     style={{
+                      ["--banner-color" as string]: c.bannerColor,
                       backgroundImage: `linear-gradient(135deg, ${c.bannerColor} 0%, ${c.bannerColor}bb 100%)`,
                     }}
                   >

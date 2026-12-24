@@ -1,40 +1,15 @@
 import type { Metadata } from "next";
-import localFont from "next/font/local";
-import { Fraunces, DM_Serif_Display } from "next/font/google";
+import "@/styles/tokens.css";
 import "./globals.css";
+import { fontVariables } from "./fonts";
 import { Providers } from "@/components/providers";
 import { AppHeader } from "@/components/layout/app-header";
 
-// Display serif — characterful, optical-sized, gives Qlass its editorial /
-// academic voice. Body text stays on Geist Sans for legibility.
-const fraunces = Fraunces({
-  subsets: ["latin"],
-  variable: "--font-fraunces",
-  weight: ["400", "500", "600", "700"],
-  style: ["normal", "italic"],
-  display: "swap",
-});
-
-// High-contrast display serif used as an italic accent (e.g. the hero "classroom OS").
-const dmSerif = DM_Serif_Display({
-  subsets: ["latin"],
-  variable: "--font-dm-serif",
-  weight: "400",
-  style: ["normal", "italic"],
-  display: "swap",
-});
-
-const geistSans = localFont({
-  src: "./fonts/GeistVF.woff",
-  variable: "--font-geist-sans",
-  weight: "100 900",
-});
-
-const geistMono = localFont({
-  src: "./fonts/GeistMonoVF.woff",
-  variable: "--font-geist-mono",
-  weight: "100 900",
-});
+// Compared inline so the bundler drops this branch when the flag is off.
+const exploration =
+  process.env.NEXT_PUBLIC_DESIGN_EXPLORATION === "1"
+    ? (require("@/components/design/exploration") as typeof import("@/components/design/exploration"))
+    : null;
 
 export const metadata: Metadata = {
   title: {
@@ -48,12 +23,17 @@ export const metadata: Metadata = {
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  const theme = exploration?.activeTheme();
+  const fonts = exploration
+    ? `${fontVariables} ${exploration.themeFontVariables}`.trim()
+    : fontVariables;
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} ${fraunces.variable} ${dmSerif.variable} min-h-screen`}>
+    <html lang="en" className={fonts} data-theme={theme} suppressHydrationWarning>
+      <body className="min-h-screen">
         <Providers>
           <AppHeader />
           <main>{children}</main>
+          {exploration && <exploration.DesignSwitcher initial={theme} />}
         </Providers>
       </body>
     </html>

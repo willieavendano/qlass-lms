@@ -1,0 +1,137 @@
+/* Design tokens. The values here are Qlass's default look.
+ *
+ * Tailwind (tailwind.config.ts) and globals.css read these variables, so a theme
+ * changes the app by redefining them in src/styles/themes/<slug>.css.
+ * Reference and rules: docs/design-explorations.md.
+ *
+ * Two channel formats, and mixing them up makes the colour vanish:
+ *   palette, border, focus, selection   15, 118, 110   used as rgba(var(--teal-700), 0.5)
+ *   --surface and --on-accent           255 255 255    used as rgb(var(--surface) / 0.5)
+ * Chrome rounds alpha differently in the two notations. This split reproduces what
+ * Tailwind's own literals compiled to, so the default look is unchanged.
+ * src/styles/themes/themes.test.ts checks theme files for it. */
+
+/* Printable lesson packets are always dark ink on white paper, so they pin the
+ * default palette whatever theme is active. */
+:root,
+.lesson-packet-sheet {
+  --surface: 255 255 255; /* bg-white. Spaces, not commas. */
+  --on-accent: 255 255 255; /* text-white. Spaces, not commas. */
+
+  --slate-50: 248, 250, 252;
+  --slate-100: 241, 245, 249;
+  --slate-200: 226, 232, 240;
+  --slate-300: 203, 213, 225;
+  --slate-400: 148, 163, 184;
+  --slate-500: 100, 116, 139;
+  --slate-600: 71, 85, 105;
+  --slate-700: 51, 65, 85;
+  --slate-800: 30, 41, 59;
+  --slate-900: 15, 23, 42;
+  --slate-950: 2, 6, 23;
+
+  --teal-50: 240, 253, 250;
+  --teal-100: 204, 251, 241;
+  --teal-200: 153, 246, 228;
+  --teal-300: 94, 234, 212;
+  --teal-400: 45, 212, 191;
+  --teal-500: 20, 184, 166;
+  --teal-600: 13, 148, 136;
+  --teal-700: 15, 118, 110;
+  --teal-800: 17, 94, 89;
+  --teal-900: 19, 78, 74;
+  --teal-950: 4, 47, 46;
+
+  --amber-50: 255, 251, 235;
+  --amber-100: 254, 243, 199;
+  --amber-200: 253, 230, 138;
+  --amber-300: 252, 211, 77;
+  --amber-400: 251, 191, 36;
+  --amber-500: 245, 158, 11;
+  --amber-600: 217, 119, 6;
+  --amber-700: 180, 83, 9;
+  --amber-800: 146, 64, 14;
+  --amber-900: 120, 53, 15;
+  --amber-950: 69, 26, 3;
+
+  --red-50: 254, 242, 242;
+  --red-100: 254, 226, 226;
+  --red-200: 254, 202, 202;
+  --red-300: 252, 165, 165;
+  --red-400: 248, 113, 113;
+  --red-500: 239, 68, 68;
+  --red-600: 220, 38, 38;
+  --red-700: 185, 28, 28;
+  --red-800: 153, 27, 27;
+  --red-900: 127, 29, 29;
+  --red-950: 69, 10, 10;
+}
+
+:root {
+  /* Page. These four are HSL components, used as hsl(var(--background)). */
+  --background: 40 33% 97%;
+  --foreground: 200 24% 12%;
+  --muted: 40 16% 92%;
+
+  /* Page background: a teal glow up top and an ochre wash bottom-right, over the
+     --background colour. Use "none" for a plain page. */
+  --page-image: radial-gradient(
+      55rem 28rem at 50% -8rem,
+      hsl(173 70% 45% / 0.08),
+      transparent 70%
+    ),
+    radial-gradient(50rem 40rem at 110% 120%, hsl(32 90% 55% / 0.06), transparent 70%);
+  --page-image-size: auto;
+  --page-image-position: 0% 0%;
+  --page-image-repeat: repeat;
+  --page-image-attachment: fixed;
+
+  /* Paper grain, drawn over the page background and under all content. */
+  --grain-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  --grain-size: auto;
+  --grain-opacity: 0.5;
+
+  /* Type roles. */
+  --font-body: var(--font-geist-sans), system-ui, sans-serif;
+  --font-display: var(--font-fraunces-ext), var(--font-fraunces-vietnamese), var(--font-fraunces), Georgia, serif;
+  --font-accent: var(--font-dm-serif-ext), var(--font-dm-serif), Georgia, serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* Corners. --radius drives sm, md, lg and 2xl; override any one on its own. */
+  --radius: 0.75rem;
+  --radius-xs: 0.25rem; /* rounded */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: 0.75rem;
+  --radius-2xl: calc(var(--radius) + 6px);
+  --radius-full: 9999px;
+
+  /* Elevation. To remove a shadow use "0 0 #0000"; "none" is invalid here because
+     Tailwind combines these with the focus ring in one list. */
+  --shadow-soft: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.06);
+  --shadow-card: 0 1px 3px 0 rgb(15 23 42 / 0.06), 0 6px 16px -6px rgb(15 23 42 / 0.1);
+  --shadow-lifted: 0 4px 16px -4px rgb(15 23 42 / 0.12), 0 12px 28px -10px rgb(15 23 42 / 0.14);
+  --banner-text-shadow: 0 1px 1px rgb(0 0 0 / 0.05); /* class name on its banner */
+
+  /* Lines, focus, selection, scrollbars. */
+  --border-default: var(--slate-200); /* any border without its own colour class */
+  --focus-ring: var(--teal-600); /* ring-teal-600: both modes unless a dark: ring exists */
+  --focus-ring-dark: var(--teal-400); /* dark:ring-teal-400 */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --selection-background: var(--teal-200);
+  --selection-foreground: var(--teal-950);
+  --scrollbar-thumb: hsl(215 16% 75%);
+
+  /* Logo tile, sign-in tile and the rail on Stream posts. */
+  --brand-gradient: linear-gradient(135deg, rgb(var(--teal-600)) 0%, rgb(var(--teal-700)) 100%);
+}
+
+.dark {
+  --background: 200 32% 7%;
+  --foreground: 40 24% 94%;
+  --muted: 200 24% 14%;
+  --border-default: var(--slate-800);
+  --grain-opacity: 0.6;
+}

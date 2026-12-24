@@ -1,0 +1,15 @@
+/* Classroom. Currently identical to the default look.
+ *
+ * Every selector in this file must start with one of the two below. The "html"
+ * prefix makes a theme outrank the defaults in tokens.css whatever the load order.
+ *
+ * Light values also apply in dark mode until the dark block overrides them, so
+ * anything set in the first block usually needs a partner in the second.
+ *
+ * Tokens: src/styles/tokens.css. Rules: docs/design-explorations.md. */
+
+html[data-theme="classroom"] {
+}
+
+html.dark[data-theme="classroom"] {
+}

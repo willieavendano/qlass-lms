@@ -8,7 +8,9 @@ export function ClassBanner({ name, section, bannerColor }: Props) {
   return (
     <div
       className="relative overflow-hidden rounded-2xl px-6 py-9 text-white shadow-card sm:px-8 sm:py-11"
+      data-class-banner="page"
       style={{
+        ["--banner-color" as string]: bannerColor,
         backgroundImage: `linear-gradient(135deg, ${bannerColor} 0%, ${bannerColor}cc 55%, ${bannerColor}99 100%)`,
       }}
     >
