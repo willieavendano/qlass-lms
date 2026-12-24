@@ -24,6 +24,8 @@ not read colleague reviews, and an approval posts nothing.
    for the new version. The reviewer sees what changed since their last decision.
 4. **Withdraw** a pending request, or **End access** after a decision. Either
    stops the reviewer opening it on their next request. A decision stays on record.
+   To correct a mistaken decision, end access and ask again: each reviewer's
+   newest outcome for a version is the one that counts.
 
 ## Who can review
 
@@ -51,8 +53,10 @@ All teachers of the class can see the review history.
   email is best-effort after commit, as elsewhere.
 - Account ids are plain columns. If a reviewer deletes their account, their
   decision and comments remain and show "Removed account". A teacher cannot
-  delete their own account while units they built in a surviving class hold a
-  colleague's review.
+  delete their own account while units they built in a surviving class have
+  colleague review history, including an unanswered request from a co-teacher.
+  An admin can deactivate it instead.
+- Each person can send 30 review requests and 30 comments an hour.
 
 ## API
 

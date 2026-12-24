@@ -178,7 +178,7 @@ export function ColleagueReviewPanel({
                     Open
                   </Link>
                 </Button>
-                {r.open && (
+                {r.canWithdraw && (
                   <Button
                     type="button"
                     size="sm"

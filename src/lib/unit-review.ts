@@ -89,14 +89,21 @@ export type ReviewSummary = { state: ReviewState; current: boolean };
 
 /**
  * One line for a unit. Only reviews of the latest version speak for it; an
- * approval of an earlier version is never reported as an approval.
+ * approval of an earlier version is never reported as an approval. Expects
+ * newest first: a reviewer asked again about one version replaces their own
+ * earlier outcome, never another reviewer's.
  */
 export function summarizeReviews(
-  reviews: { state: ReviewState; current: boolean }[]
+  reviews: { reviewerId: string; state: ReviewState; current: boolean }[]
 ): ReviewSummary | null {
   const live = reviews.filter((r) => r.state !== "WITHDRAWN");
+  const latest = new Map<string, ReviewState>();
+  for (const r of live) {
+    if (r.current && !latest.has(r.reviewerId)) latest.set(r.reviewerId, r.state);
+  }
+  const outcomes = Array.from(latest.values());
   for (const state of ["CHANGES_REQUESTED", "REQUESTED", "APPROVED"] as const) {
-    if (live.some((r) => r.current && r.state === state)) return { state, current: true };
+    if (outcomes.includes(state)) return { state, current: true };
   }
   return live.length ? { state: live[0].state, current: false } : null;
 }
@@ -262,7 +269,7 @@ export type UnitReviewRow = {
   reviewerName: string;
   state: ReviewState;
   current: boolean;
-  open: boolean;
+  canWithdraw: boolean;
   version: string;
   requestedAt: string;
 };

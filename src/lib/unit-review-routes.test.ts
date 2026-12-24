@@ -65,6 +65,17 @@ describe("colleague review routes", () => {
     expect((await ask(post(request), unit)).status).toBe(429);
   });
 
+  it("limits comments per user, but never decisions or withdrawals", async () => {
+    const comment = () => act(post({ action: "comment", key: crypto.randomUUID(), body: "Note" }), one);
+    for (let i = 0; i < 30; i += 1) expect((await comment()).status).toBe(200);
+    expect((await comment()).status).toBe(429);
+    expect(mocks.actOnReview).toHaveBeenCalledTimes(30);
+    expect((await act(post({ action: "decide", decision: "APPROVED" }), one)).status).toBe(200);
+    expect((await act(post({ action: "withdraw" }), one)).status).toBe(200);
+    mocks.session.mockResolvedValue({ user: { id: "u2", systemRole: "TEACHER", email: "v@example.invalid" } });
+    expect((await comment()).status).toBe(200);
+  });
+
   it("maps service errors and hides unexpected ones", async () => {
     mocks.getReview.mockRejectedValueOnce(new ReviewError(404, "Review not found"));
     expect((await detail(get(), one)).status).toBe(404);

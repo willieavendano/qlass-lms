@@ -43,17 +43,32 @@ describe("review context", () => {
 
 describe("review summary", () => {
   it("never reports an approval of an earlier version as an approval", () => {
-    const summary = summarizeReviews([{ state: "APPROVED", current: false }]);
+    const summary = summarizeReviews([{ reviewerId: "a", state: "APPROVED", current: false }]);
     expect(summary).toEqual({ state: "APPROVED", current: false });
     expect(reviewSummaryLabel(summary!)).toBe("Colleague review covers an earlier version");
   });
 
   it("puts requested changes ahead of an approval, and ignores withdrawn requests", () => {
     expect(summarizeReviews([
-      { state: "APPROVED", current: true }, { state: "CHANGES_REQUESTED", current: true },
+      { reviewerId: "a", state: "APPROVED", current: true }, { reviewerId: "b", state: "CHANGES_REQUESTED", current: true },
     ])).toEqual({ state: "CHANGES_REQUESTED", current: true });
-    expect(summarizeReviews([{ state: "WITHDRAWN", current: true }])).toBeNull();
+    expect(summarizeReviews([{ reviewerId: "a", state: "WITHDRAWN", current: true }])).toBeNull();
     expect(summarizeReviews([])).toBeNull();
+  });
+});
+
+describe("a reviewer asked twice about one version", () => {
+  // Newest first, as the service passes them.
+  const asked = (...states: ("APPROVED" | "CHANGES_REQUESTED" | "WITHDRAWN")[]) =>
+    summarizeReviews(states.map((state) => ({ reviewerId: "a", state, current: true })));
+
+  it("counts only their newest outcome", () => {
+    expect(asked("APPROVED", "CHANGES_REQUESTED")).toEqual({ state: "APPROVED", current: true });
+    expect(asked("CHANGES_REQUESTED", "APPROVED")).toEqual({ state: "CHANGES_REQUESTED", current: true });
+  });
+
+  it("keeps the earlier outcome when the newer request was withdrawn", () => {
+    expect(asked("WITHDRAWN", "CHANGES_REQUESTED")).toEqual({ state: "CHANGES_REQUESTED", current: true });
   });
 });
 

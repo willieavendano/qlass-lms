@@ -196,7 +196,7 @@ export async function getReview(actor: Actor, reviewId: string): Promise<ReviewD
 }
 
 /** Review history for one unit. The caller has checked teacher access. */
-export async function listUnitReviews(classId: string, runId: string): Promise<UnitReviewRow[]> {
+export async function listUnitReviews(actorId: string, classId: string, runId: string): Promise<UnitReviewRow[]> {
   const run = await prisma.agentRun.findFirst({ where: { id: runId, classId }, select: runSelect });
   if (!run) throw new ReviewError(404, "Unit not found");
   const rows = await prisma.colleagueReview.findMany({
@@ -210,7 +210,7 @@ export async function listUnitReviews(classId: string, runId: string): Promise<U
     reviewerName: nameOf(r.reviewerId),
     state: r.state,
     current: isCurrent(run, r.revision.version),
-    open: r.closedAt === null,
+    canWithdraw: r.closedAt === null && r.reviewerId !== actorId,
     version: r.revision.version.toISOString(),
     requestedAt: r.createdAt.toISOString(),
   }));
@@ -221,14 +221,14 @@ export async function reviewSummaries(runs: ({ id: string } & RunState)[]): Prom
   const rows = await prisma.colleagueReview.findMany({
     where: { revision: { runId: { in: runs.map((r) => r.id) } } },
     orderBy: { createdAt: "desc" },
-    select: { state: true, revision: { select: { runId: true, version: true } } },
+    select: { reviewerId: true, state: true, revision: { select: { runId: true, version: true } } },
   });
   const out = new Map<string, ReviewSummary>();
   for (const run of runs) {
     const summary = summarizeReviews(
       rows
         .filter((r) => r.revision.runId === run.id)
-        .map((r) => ({ state: r.state, current: isCurrent(run, r.revision.version) }))
+        .map((r) => ({ reviewerId: r.reviewerId, state: r.state, current: isCurrent(run, r.revision.version) }))
     );
     if (summary) out.set(run.id, summary);
   }
@@ -342,13 +342,14 @@ export async function actOnReview(
       type: NotificationType.SYSTEM,
       title: `${approved ? "Colleague approved" : "Changes requested"}: ${title}`,
       body: approved
-        ? `${who} approved the version you sent. It is still hidden until you review and release it.`
+        ? `${who} approved the version you sent. Approval does not release anything.`
         : `${who} asked for changes to the version you sent.`,
     };
   } else if (input.action === "withdraw") {
-    if (!teaches || review.reviewerId === actor.id) {
-      throw new ReviewError(403, "Only a teacher of this class can withdraw a review.");
+    if (review.reviewerId === actor.id) {
+      throw new ReviewError(403, "You cannot end a review you were asked to do.");
     }
+    if (!teaches) throw new ReviewError(403, "Only a teacher of this class can withdraw a review.");
     // Ending access after a decision keeps the decision on record.
     const pending = review.state === "REQUESTED";
     where = { ...where, state: review.state };

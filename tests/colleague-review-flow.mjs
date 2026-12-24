@@ -203,15 +203,32 @@ export async function checkColleagueReview({ db, actor, origin, drafts }) {
     const again = await ask(owner, adminEmail, 201, second.updatedAt);
     assert.notEqual(again.id, adminId);
 
+    // Changes requested by mistake: ask again, and the newer outcome counts.
+    await admin.request("/reviews/" + again.id, "POST", decide("CHANGES_REQUESTED", "Wrong unit, sorry."));
+    assert.deepEqual(await status(), { state: "CHANGES_REQUESTED", current: true });
+    await owner.request("/reviews/" + again.id, "POST", { action: "withdraw" });
+    const corrected = await ask(owner, adminEmail, 201, second.updatedAt);
+    assert.deepEqual(await status(), { state: "REQUESTED", current: true });
+
     // Deleting the builder's account may not erase the reviewer's words.
     const ownerEmail = await emailOf(owner);
     await db.classMembership.update({
       where: { classId_userId: { classId, userId: coTeacher.userId } }, data: { role: "OWNER" },
     });
     const refused = await owner.request("/me", "DELETE", { confirmEmail: ownerEmail }, 409);
-    assert.match(refused.error, /colleague has reviewed/i);
+    assert.match(refused.error, /have colleague review history.*Ask an admin to deactivate it instead\./);
 
-    await checkPages({ origin, owner, admin, student, classId, againId: again.id });
+    // Approves the corrected request, then expects "Colleague approved".
+    await checkPages({ origin, owner, admin, student, classId, againId: corrected.id });
+
+    // A co-teacher who is the reviewer is not offered, or allowed, a withdrawal.
+    const { id: coId } = await ask(owner, await emailOf(coTeacher), 201, second.updatedAt);
+    const canWithdraw = async (who) =>
+      (await who.request(unit + "/reviews")).reviews.find((r) => r.id === coId).canWithdraw;
+    assert.equal(await canWithdraw(owner), true);
+    assert.equal(await canWithdraw(coTeacher), false);
+    const own = await coTeacher.request("/reviews/" + coId, "POST", { action: "withdraw" }, 403);
+    assert.equal(own.error, "You cannot end a review you were asked to do.");
 
     // The teacher's own review of the exact version is still the only release,
     // with or without an approval, and a stale version is still refused.
@@ -220,6 +237,14 @@ export async function checkColleagueReview({ db, actor, origin, drafts }) {
     assert.equal(await db.post.count({ where: { classId } }), 2);
     assert.equal((await owner.request(secondPath)).review.released, true);
     await ask(owner, adminEmail, 409, second.updatedAt);
+
+    // A decision after release must not claim the unit is still hidden.
+    await coTeacher.request("/reviews/" + coId, "POST", decide("APPROVED"));
+    const late = await db.notification.findFirstOrThrow({
+      where: { userId: owner.userId, link: "/reviews/" + coId, title: { startsWith: "Colleague approved" } },
+    });
+    assert.match(late.body, /Approval does not release anything/);
+    assert.doesNotMatch(late.body, /hidden/);
   } finally {
     await db.class.deleteMany({ where: { id: classId } });
   }

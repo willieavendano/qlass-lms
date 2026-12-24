@@ -16,7 +16,7 @@ export async function GET(_req: Request, { params }: Context) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   try {
-    return NextResponse.json({ reviews: await listUnitReviews(params.id, params.runId) });
+    return NextResponse.json({ reviews: await listUnitReviews(session.user.id, params.id, params.runId) });
   } catch (error) {
     return reviewErrorResponse(error);
   }

@@ -314,7 +314,7 @@ export default function ReviewPage({ params }: { params: { reviewId: string } })
                       onClick={() =>
                         void act(
                           { action: "decide", decision: "APPROVED", ...(written ? { body: written } : {}) },
-                          "You approved this version. The teacher still decides when to release it."
+                          "You approved this version. Approval does not release anything."
                         )
                       }
                     >
