@@ -4,6 +4,7 @@ import { EmailDigest, NotificationType, SubmissionStatus } from "@prisma/client"
 import { requireSession } from "@/lib/auth";
 import { sendEmail } from "@/lib/email";
 import { renderNotificationEmail } from "@/lib/email-templates";
+import { recordGradeChange } from "@/lib/gradebook-service";
 import { isTeacherRole } from "@/lib/permissions";
 import { withSubmissionTransaction } from "@/lib/submission-transaction";
 
@@ -13,6 +14,8 @@ const schema = z.object({
   feedback: z.string().optional(),
   privateComment: z.string().optional(),
   returnToStudent: z.boolean().optional(),
+  /** Kept in the teacher-only score history. */
+  reason: z.string().trim().min(1).max(500).optional(),
 });
 
 export async function PATCH(req: Request, { params }: { params: { submissionId: string } }) {
@@ -79,6 +82,18 @@ export async function PATCH(req: Request, { params }: { params: { submissionId: 
         where: { submissionId: submission.id },
         create: { submissionId: submission.id, ...values },
         update: values,
+      });
+
+      await recordGradeChange(tx, {
+        assignmentId: submission.assignmentId,
+        post,
+        studentId: submission.studentId,
+        actorId: session.user.id,
+        previous,
+        points,
+        maxPoints,
+        returned: returning,
+        reason: data.reason,
       });
 
       await tx.submission.update({

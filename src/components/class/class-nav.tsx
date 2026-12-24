@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+const teacherOnly = ["gradebook", "settings"];
 const tabs = [
   { href: "stream", label: "Stream" },
   { href: "classwork", label: "Classwork" },
   { href: "people", label: "People" },
+  { href: "gradebook", label: "Grades" },
   { href: "settings", label: "Settings" },
 ] as const;
 
@@ -14,10 +16,10 @@ export function ClassNav({ classId, teacher }: { classId: string; teacher: boole
   const pathname = usePathname();
   return (
     <nav
-      className="flex gap-1 border-b border-slate-200 dark:border-slate-800"
+      className="flex border-b sm:gap-1 border-slate-200 dark:border-slate-800"
       aria-label="Class sections"
     >
-      {tabs.filter((tab) => teacher || tab.href !== "settings").map((tab) => {
+      {tabs.filter((tab) => teacher || !teacherOnly.includes(tab.href)).map((tab) => {
         const href = `/class/${classId}/${tab.href}`;
         const active = pathname.includes(`/${tab.href}`);
         return (
