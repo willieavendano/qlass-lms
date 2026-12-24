@@ -14,7 +14,8 @@ no categories pools all points.) Each cell is in exactly one state:
 | State | Meaning | Effect |
 | --- | --- | --- |
 | Scored | A score has been returned | Counts |
-| Missing | No score is recorded | None. An empty cell is never a zero |
+| Missing | No score is recorded and nothing is handed in | None. An empty cell is never a zero |
+| Not graded | Work is handed in and waiting for the teacher | None. Never overdue |
 | Not returned | A score is saved privately | None until returned |
 | Excused | A teacher excused this student, with a reason | None |
 | Excluded | The item is set not to count | None, though its scores stay on display |
@@ -22,8 +23,10 @@ no categories pools all points.) Each cell is in exactly one state:
 If a teacher edits a returned score privately, the returned score keeps counting
 until the new one is returned. To give a zero, record a zero.
 
-A score with no maximum (or a maximum of 0), or with no category, is shown and
-flagged but not counted.
+A score is shown and flagged but not counted when its item has no maximum (or a
+maximum of 0) or no category. Saving a grade on an assignment with no points
+stores a maximum of 100 with that grade; the gradebook does not rely on it.
+Assignment points can't be edited in Qlass yet, so such an assignment can't count.
 
 ## Calculation
 
@@ -59,6 +62,14 @@ recommendations; the school must confirm each one.
 | `extraCredit` | `NOT_COUNTED` | `CAPPED_AT_100` (per category) or `UNCAPPED` |
 | `emptyCategory` | `REDISTRIBUTE` | `WITHHOLD_OVERALL` until every category has a score |
 
+Three effects of these rules also need the lead's agreement:
+
+| Rule | Effect today |
+| --- | --- |
+| Bonus items under `EQUAL_ITEMS` | A bonus weighs as much as a whole item, whatever its points. 75/100 plus a 1/1 bonus gives 175% with `UNCAPPED` and 100% with `CAPPED_AT_100`. Under `TOTAL_POINTS` it gives 76% |
+| Late deduction on scores entered in the gradebook | Never applied. Only a graded submission can be late |
+| Late deduction on imported work | Not applied unless the submission is marked late, which the Google Classroom import does not do |
+
 The extra-credit rule also covers scores above their maximum, which an import can
 produce. Under `NOT_COUNTED` they count as full marks and are flagged.
 
@@ -75,7 +86,8 @@ Any teacher of the class can save a policy. There is no academic-lead role yet.
   old value, new value and reason. `sequence` decides which entry is latest.
 
 Database triggers reject updates to policy versions and score entries. Deletes
-are allowed so that removing a class or a student's account still cascades.
+are allowed so that removing a class or a student's account still cascades. The
+triggers do not stop `DELETE` or `TRUNCATE` by someone with direct database access.
 
 **Existing grades were not copied or changed.** `Grade` remains the source of
 truth for submission scores, and saving or returning one also adds a history
@@ -85,8 +97,11 @@ its first later change records the old value. Google Classroom imports write
 
 A score can also be recorded for an assignment that was never handed in, such as
 a zero. If the student later submits and is graded, the submission's grade
-replaces it once returned. The CSV's original columns read submissions only, so a
+replaces it once returned. Returning feedback without points changes nothing. The CSV's original columns read submissions only, so a
 score like this appears only in the calculated result.
+
+In the CSV, text that starts with `=`, `+`, `-` or `@` gets a leading apostrophe so
+that a spreadsheet does not run it as a formula. Numbers are unchanged.
 
 Reasons are required to excuse, to remove an excusal, and to change a returned
 score in the gradebook. On an assignment's grading page the reason is optional,
@@ -114,8 +129,9 @@ grid flags those today.
 ## Closing a term (not built)
 
 There is no school year or term model yet. `closeBlockers()` already lists what
-would stop a close: a missing maximum, an uncategorized item, a missing or
-unreturned score, or no overall. A close would then:
+would stop a close: a missing maximum, an uncategorized item, a missing,
+ungraded or unreturned score (including a revision waiting behind a returned
+one), or no overall. A close would then:
 
 1. store the policy version, the items with their flags, each student's scores
    and the results as an immutable snapshot, because `Grade` rows and item flags

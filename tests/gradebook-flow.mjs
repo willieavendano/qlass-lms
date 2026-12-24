@@ -195,9 +195,70 @@ export async function checkGradebook({ db, actor, origin }) {
     await remove(classmate);
     assert.equal(await db.scoreEntry.count({ where: { studentId: classmate.userId } }), 0);
 
+    await checkArrivingWork({ db, teacher, student });
     await checkPage({ origin, classId, teacher, student });
   } finally {
     await db.class.deleteMany({ where: { id: { in: [classId, otherClassId] } } });
+  }
+}
+
+// Work can arrive after a score, before a grade, or on an assignment with no points.
+async function checkArrivingWork({ db, teacher, student }) {
+  const classId = randomUUID();
+  const teach = teacher.request;
+  await db.class.create({ data: {
+    id: classId, joinCode: classId, ownerId: teacher.userId, name: "Arriving work",
+    memberships: { create: [
+      { userId: teacher.userId, role: "OWNER" }, { userId: student.userId, role: "STUDENT" },
+    ] },
+  } });
+  const book = "/classes/" + classId + "/gradebook";
+  const assign = async (title, points, dueDate) => (await teach("/assignments", "POST", {
+    classId, title, points, dueDate, publish: true,
+  }, 201)).post;
+  const turnIn = async (post) => (await student.request(
+    "/assignments/" + post.id + "/submit", "POST", { textResponse: "Work" })).submission.id;
+  const row = async () => (await teach(book)).students[0];
+  const cell = async (post) => (await row()).cells.find((c) => c.itemId === post.assignment.id);
+  try {
+    const paper = await assign("Paper test", 10);
+    const target = { assignmentId: paper.assignment.id, studentId: student.userId };
+    const score = (data, status) => teach(book + "/scores", "POST", { ...target, action: "SCORE", ...data }, status);
+    const history = async () => (await teach(book + "/scores?" + new URLSearchParams(target))).entries;
+    await score({ points: 8, returned: true });
+    const upload = await turnIn(paper);
+    await teach("/grades/" + upload, "PATCH", { feedback: "Thanks", returnToStudent: true });
+    assert.equal((await row()).overall, "80.0", "feedback alone must not remove a score");
+    assert.equal((await cell(paper)).state, "SCORED");
+    assert.equal((await history()).length, 1, "feedback alone is not a score change");
+    await score({ points: 7, returned: true, reason: "Rechecked" });
+    assert.equal((await row()).overall, "70.0");
+    // A real grade on the submission then takes over and keeps the old value.
+    await teach("/grades/" + upload, "PATCH", { points: 9, returnToStudent: true });
+    assert.equal((await row()).overall, "90.0");
+    assert.deepEqual((await history()).map((e) => [e.previousPoints, e.points]), [["7", "9"], ["8", "7"], [null, "8"]]);
+    await score({ points: 1, returned: true, reason: "X" }, 409);
+
+    // Handed in on time, and the due date passed before the teacher graded it.
+    const essay = await assign("Essay", 10, new Date(Date.now() + 86400000).toISOString());
+    assert.equal((await cell(essay)).state, "MISSING");
+    await turnIn(essay);
+    await db.post.update({ where: { id: essay.id }, data: { dueDate: new Date(Date.now() - 86400000) } });
+    const { format: _format, ...rules } = (await teach(book)).policy.rules;
+    await teach(book + "/policy", "POST", { baseVersion: 0, rules: { ...rules, missingWork: "WITHHOLD_OVERALL" } }, 201);
+    assert.deepEqual([(await cell(essay)).state, (await cell(essay)).notes], ["NOT_GRADED", []]);
+    assert.equal((await row()).overall, "90.0", "a grading backlog must not withhold a grade");
+    assert.match(await teach("/classes/" + classId + "/grades/export"), /Not graded: Essay/);
+
+    // The grade route stores 100 when an assignment has no points.
+    const noPoints = await assign("No points", 10);
+    await db.post.update({ where: { id: noPoints.id }, data: { points: null } });
+    await teach("/grades/" + (await turnIn(noPoints)), "PATCH", { points: 8, returnToStudent: true });
+    const unscaled = await cell(noPoints);
+    assert.deepEqual([unscaled.counted, unscaled.notes], [false, ["MISSING_MAXIMUM"]]);
+    assert.equal((await row()).overall, "90.0");
+  } finally {
+    await db.class.deleteMany({ where: { id: classId } });
   }
 }
 
@@ -219,19 +280,37 @@ async function checkPage({ origin, classId, teacher, student }) {
     // Latest state: practice 4/4 and 2/4, lab 9/10, weighted 50/50.
     await page.getByRole("cell", { name: "83%", exact: true }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "page must not scroll sideways");
-    if (process.env.GRADEBOOK_SCREENSHOT) {
-      await page.setViewportSize({ width: 1240, height: 840 });
-      await page.screenshot({ path: process.env.GRADEBOOK_SCREENSHOT, fullPage: true });
-    }
+    // On a phone the pinned name must leave every score within reach of a tap.
+    const name = await page.locator("tbody th").first().boundingBox();
+    assert.ok(name.width <= 160, "pinned column is " + name.width + "px wide");
+    for (const target of await page.locator("tbody td button").all()) await target.click({ trial: true });
     await page.getByRole("button", { name: /Paper practice: scored/ }).click();
     await page.getByText("Marked wrong", { exact: false }).waitFor();
     await page.getByLabel(/^Reason/).fill("Checked again");
-    await page.getByLabel(/^Points/).fill("4");
+    // Neither an unreadable number nor an empty box may clear the score.
+    const points = page.getByLabel(/^Points/);
+    for (const [text, message] of [["8e", /isn.t a number/], ["", /Enter a score/]]) {
+      await points.fill("");
+      await points.pressSequentially(text);
+      await page.getByRole("button", { name: "Return score" }).click();
+      await page.getByText(message).waitFor();
+    }
+    await points.fill("4");
     await page.getByRole("button", { name: "Return score" }).click();
     await page.getByRole("cell", { name: "95%", exact: true }).waitFor();
+    // Clearing is its own action.
+    const paper = page.getByRole("button", { name: /Paper practice:/ });
+    await paper.click();
+    await page.getByLabel(/^Reason/).fill("Entered for the wrong student");
+    await page.getByRole("button", { name: "Clear score" }).click();
+    await page.getByRole("button", { name: /Paper practice: missing/ }).waitFor();
     await page.getByRole("button", { name: "Grading policy" }).click();
     await page.getByRole("button", { name: "Save as version 3" }).click();
     await page.getByText("Policy version 3.").waitFor();
+    // Last, so that it cannot change what the checks above ran against.
+    if (process.env.GRADEBOOK_SCREENSHOT) {
+      await page.screenshot({ path: process.env.GRADEBOOK_SCREENSHOT, fullPage: true });
+    }
     await open(student.token);
     await page.getByText("Teacher access required").waitFor();
     assert.equal(await page.getByRole("link", { name: "Grades", exact: true }).count(), 0);

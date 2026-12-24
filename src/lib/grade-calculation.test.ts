@@ -17,8 +17,9 @@ const contract: PolicyRules = {
 const item = (id: string, categoryKey: string | null, maxPoints: number | null, extra: Partial<GradeItemInput> = {}) =>
   ({ id, categoryKey, maxPoints, counts: true, visible: true, extraCredit: false, dueAt: null, ...extra });
 const scored = (points: number | null, maxPoints: number | null = null, extra: Partial<ScoreInput> = {}): ScoreInput =>
-  ({ returned: { points, maxPoints }, hasDraft: false, excused: false, late: false, ...extra });
-const draft: ScoreInput = { returned: null, hasDraft: true, excused: false, late: false };
+  ({ returned: { points, maxPoints }, hasDraft: false, submitted: false, excused: false, late: false, ...extra });
+const draft: ScoreInput = { returned: null, hasDraft: true, submitted: false, excused: false, late: false };
+const handedIn: ScoreInput = { ...draft, hasDraft: false, submitted: true };
 
 const p1 = item("p1", "practice", 4);
 const p2 = item("p2", "practice", 4);
@@ -93,6 +94,21 @@ describe("score states", () => {
       expect(result.overall).toBe("84");
       expect(cell(result, "p2")).toMatchObject({ state: "SCORED", counted: false, notes: ["MISSING_MAXIMUM"] });
     }
+  });
+
+  it("does not count a score while its item has no maximum, even if the score has one", () => {
+    const result = run([p1, item("p2", "practice", null), lab], { ...base, p2: scored(8, 100) });
+    expect(result.overall).toBe("84");
+    expect(cell(result, "p2")).toMatchObject({ state: "SCORED", counted: false, notes: ["MISSING_MAXIMUM"] });
+  });
+
+  it("tells work waiting to be graded apart from missing work", () => {
+    const due = new Date("2026-12-20T12:00:00Z");
+    const items = [p1, item("p2", "practice", 4, { dueAt: due }), lab];
+    const strict: PolicyRules = { ...contract, missingWork: "WITHHOLD_OVERALL" };
+    const result = run(items, { ...base, p2: handedIn }, strict);
+    expect(result).toMatchObject({ overall: "84", withheld: [] });
+    expect(cell(result, "p2")).toMatchObject({ state: "NOT_GRADED", counted: false, notes: [] });
   });
 
   it("uses the maximum frozen with the score before the item's own", () => {
@@ -172,6 +188,14 @@ describe("policy options", () => {
     expect(alone.cells[0].counted).toBe(false);
   });
 
+  it("gives a bonus the weight of a whole item when items weigh the same", () => {
+    const items = [item("a", "practice", 100), item("bonus", "practice", 1, { extraCredit: true })];
+    const scores = { a: scored(75), bonus: scored(1) };
+    const uncapped: PolicyRules = { ...contract, extraCredit: "UNCAPPED" };
+    expect(run(items, scores, uncapped).overall).toBe("76");
+    expect(run(items, scores, { ...uncapped, categoryMethod: "EQUAL_ITEMS" }).overall).toBe("175");
+  });
+
   it("treats points above the maximum as extra credit", () => {
     const over = { p1: scored(5) };
     expect(run([p1], over)).toMatchObject({ overall: "100", cells: [{ notes: ["ABOVE_MAXIMUM"] }] });
@@ -213,6 +237,14 @@ describe("close checks", () => {
       { code: "NOT_RETURNED", itemId: "p2", studentId: "open" },
     ]);
     expect(blockers).toContainEqual({ code: "NO_OVERALL", studentId: "none" });
+  });
+
+  it("reports ungraded work and a revision waiting behind a returned score", () => {
+    const scores = new Map(Object.entries({ p1: scored(3, null, { hasDraft: true }), p2: handedIn, lab1: scored(9) }));
+    expect(closeBlockers(contract, [p1, p2, lab], [{ id: "s", scores }], asOf)).toEqual([
+      { code: "NOT_RETURNED", itemId: "p1", studentId: "s" },
+      { code: "NOT_GRADED", itemId: "p2", studentId: "s" },
+    ]);
   });
 
   it("does not block on an excluded item", () => {

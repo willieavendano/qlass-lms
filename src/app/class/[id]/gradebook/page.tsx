@@ -36,6 +36,7 @@ function CellText({ cell }: { cell: GradebookCell }) {
     EXCUSED: "Excused",
     EXCLUDED: score ?? "No score",
     NOT_RETURNED: "Not returned",
+    NOT_GRADED: "Not graded",
   }[cell.state];
   const details = [
     ...(cell.state === "EXCLUDED" ? ["Excluded"] : []),
@@ -80,6 +81,8 @@ export default function GradebookPage({ params }: { params: { id: string } }) {
   const cell = student?.cells.find((c) => c.itemId === item?.id);
   const flagged = items.filter((i) => i.issues.length);
   const head = "border-b border-slate-200 px-3 py-2 text-left align-bottom font-semibold dark:border-slate-800";
+  // Kept narrow so it never covers the scores on a phone.
+  const nameWidth = "block max-w-[8rem] truncate sm:max-w-[14rem]";
   const sticky = "sticky left-0 z-10 bg-white dark:bg-slate-900";
   const cellButton =
     "w-full rounded px-1 py-0.5 text-left hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 dark:hover:bg-slate-800";
@@ -133,7 +136,7 @@ export default function GradebookPage({ params }: { params: { id: string } }) {
       {students.length === 0 ? (
         <p className="text-sm text-slate-500">No students have joined this class yet.</p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="scroll-pl-40 overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
           <table className="w-full whitespace-nowrap text-sm">
             <caption className="sr-only">Returned scores and calculated grades by student</caption>
             <thead>
@@ -166,7 +169,9 @@ export default function GradebookPage({ params }: { params: { id: string } }) {
             <tbody>
               {students.map((s) => (
                 <tr key={s.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800">
-                  <th scope="row" className={`px-3 py-2 text-left font-medium ${sticky}`}>{s.name ?? s.email}</th>
+                  <th scope="row" className={`px-3 py-2 text-left font-medium ${sticky}`}>
+                    <span className={nameWidth} title={s.name ?? s.email}>{s.name ?? s.email}</span>
+                  </th>
                   <td className="px-3 py-2 font-semibold">
                     {s.overall !== null ? `${s.overall}%` : s.withheld.length ? "Withheld" : "—"}
                   </td>

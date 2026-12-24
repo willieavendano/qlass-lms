@@ -32,7 +32,9 @@ export type GradeLookup = Map<string, Map<string, GradebookGrade>>;
 
 export function csvCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const s = String(value);
+  // A spreadsheet runs text that starts with one of these as a formula, and
+  // students choose their own names. Real numbers are left alone.
+  const s = typeof value === "string" && /^[=+\-@\t\r\n]/.test(value) ? `'${value}` : String(value);
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
@@ -118,6 +120,7 @@ export function calculatedColumns({ policy, items, students }: Gradebook): Extra
         ...(student.withheld.includes("OVERDUE_WORK") ? ["Withheld for overdue work"] : []),
         ...(student.withheld.includes("EMPTY_CATEGORY") ? ["Withheld for an empty category"] : []),
         ...named("Missing", (c) => c.state === "MISSING"),
+        ...named("Not graded", (c) => c.state === "NOT_GRADED"),
         ...named("Not returned", (c) => c.state === "NOT_RETURNED"),
         ...named("Excused", (c) => c.state === "EXCUSED"),
         ...named("Excluded", (c) => c.state === "EXCLUDED"),

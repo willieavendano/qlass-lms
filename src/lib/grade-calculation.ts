@@ -29,11 +29,13 @@ export type ScoreInput = {
   returned: { points: Decimal | null; maxPoints: Decimal | null } | null;
   /** A saved score is waiting to be returned. */
   hasDraft: boolean;
+  /** The student has handed work in, graded or not. */
+  submitted: boolean;
   excused: boolean;
   late: boolean;
 };
 
-export type CellState = "SCORED" | "MISSING" | "EXCUSED" | "EXCLUDED" | "NOT_RETURNED";
+export type CellState = "SCORED" | "MISSING" | "EXCUSED" | "EXCLUDED" | "NOT_RETURNED" | "NOT_GRADED";
 export type CellNote =
   | "MISSING_MAXIMUM"
   | "UNCATEGORIZED"
@@ -85,7 +87,9 @@ function cellState(item: GradeItemInput, score: ScoreInput | undefined): CellSta
   if (!item.counts) return "EXCLUDED";
   if (score?.excused) return "EXCUSED";
   if (score?.returned && score.returned.points !== null) return "SCORED";
-  return score?.hasDraft ? "NOT_RETURNED" : "MISSING";
+  if (score?.hasDraft) return "NOT_RETURNED";
+  // Work waiting on the teacher is never the student's missing work.
+  return score?.submitted ? "NOT_GRADED" : "MISSING";
 }
 
 /** Setup problems with an item, whatever any student scored. */
@@ -127,7 +131,10 @@ export function calculateGrade(
     if (state !== "SCORED" || points === null || points === undefined) return cell;
 
     const pool = pools.find((p) => p.key === null || p.key === item.categoryKey);
-    const maximum = usableMaximum(score?.returned?.maxPoints ?? item.maxPoints);
+    // A score's own maximum may be a stand-in (saving a grade stores 100 when
+    // the assignment has no points), so the item must have one as well.
+    const maximum = usableMaximum(item.maxPoints) &&
+      usableMaximum(score?.returned?.maxPoints ?? item.maxPoints);
     if (!pool) notes.push("UNCATEGORIZED");
     if (!maximum) notes.push("MISSING_MAXIMUM");
     if (item.extraCredit && policy.extraCredit === "NOT_COUNTED") notes.push("EXTRA_CREDIT_NOT_COUNTED");
@@ -194,7 +201,7 @@ export function calculateGrade(
 
 export type CloseBlocker =
   | { code: "MISSING_MAXIMUM" | "UNCATEGORIZED"; itemId: string; studentId?: string }
-  | { code: "MISSING_SCORE" | "NOT_RETURNED"; itemId: string; studentId: string }
+  | { code: "MISSING_SCORE" | "NOT_RETURNED" | "NOT_GRADED"; itemId: string; studentId: string }
   | { code: "NO_OVERALL"; studentId: string };
 
 /**
@@ -218,7 +225,11 @@ export function closeBlockers(
   for (const student of students) {
     const result = calculateGrade(policy, items, student.scores, asOf);
     for (const { itemId, state, notes } of result.cells) {
-      if (state === "NOT_RETURNED") blockers.push({ code: "NOT_RETURNED", itemId, studentId: student.id });
+      const revised = state === "SCORED" && student.scores.get(itemId)?.hasDraft;
+      if (state === "NOT_RETURNED" || revised) {
+        blockers.push({ code: "NOT_RETURNED", itemId, studentId: student.id });
+      }
+      if (state === "NOT_GRADED") blockers.push({ code: "NOT_GRADED", itemId, studentId: student.id });
       if (state === "MISSING" && !extraCredit.has(itemId)) {
         blockers.push({ code: "MISSING_SCORE", itemId, studentId: student.id });
       }

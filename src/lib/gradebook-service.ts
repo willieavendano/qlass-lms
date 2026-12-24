@@ -6,7 +6,7 @@
  * assignment gets a GradeItem row the first time a setting, excusal or score
  * needs one, so no existing row was copied or rewritten.
  */
-import { ClassRole, PostStatus, PostType, Prisma, ScoreEntryKind } from "@prisma/client";
+import { ClassRole, PostStatus, PostType, Prisma, ScoreEntryKind, SubmissionStatus } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -271,7 +271,7 @@ export async function recordScore(classId: string, actorId: string, input: z.inf
     }
 
     if (item.assignmentId && await tx.grade.findFirst({
-      where: { submission: { assignmentId: item.assignmentId, studentId: input.studentId } },
+      where: { points: { not: null }, submission: { assignmentId: item.assignmentId, studentId: input.studentId } },
       select: { id: true },
     })) {
       throw new GradebookError(409, "Change this score from the assignment's grading page");
@@ -310,15 +310,16 @@ export async function recordGradeChange(tx: Tx, change: {
   reason?: string;
 }) {
   const { points, maxPoints } = change;
+  // Feedback on its own is not a score, and must not look like clearing one.
+  if (points === null) return;
   const existing = await tx.gradeItem.findUnique({
     where: { assignmentId: change.assignmentId }, select: { id: true },
   });
   // The first grade may replace a score recorded before any work came in.
-  const previous: Score | null = change.previous ?? (existing && summarize(await tx.scoreEntry.findMany({
+  const graded = change.previous && change.previous.points !== null ? change.previous : null;
+  const previous: Score | null = graded ?? (existing && summarize(await tx.scoreEntry.findMany({
     where: { gradeItemId: existing.id, studentId: change.studentId }, orderBy: { sequence: "asc" },
   })).latest);
-  // Feedback on its own is not a score.
-  if (points === null && (previous?.points ?? null) === null) return;
   if (!change.returned && previous && sameScore(previous, { points, maxPoints })) return;
   const item = existing ?? await linkedItem(tx, change.assignmentId, change.post);
   await tx.scoreEntry.create({
@@ -411,7 +412,7 @@ export async function loadGradebook(classId: string, asOf = new Date()): Promise
             // Feedback and private comments are deliberately not selected.
             submissions: {
               select: {
-                studentId: true, isLate: true,
+                studentId: true, isLate: true, status: true,
                 grade: { select: { points: true, maxPoints: true, ...returnedGradeSelect } },
               },
             },
@@ -470,14 +471,21 @@ export async function loadGradebook(classId: string, asOf = new Date()): Promise
     for (const { row, submissions, item } of columns) {
       const history = summarize((row && entriesByCell.get(`${row.id}:${user.id}`)) ?? []);
       const submission = submissions?.get(user.id);
-      const grade = submission?.grade;
-      // A submission's own grade wins over anything recorded before it came in.
-      const returned: Score | null = readReturnedGrade(grade ?? null) ?? history.returned;
+      // A grade with feedback but no points is not a score.
+      const grade = submission?.grade && submission.grade.points !== null ? submission.grade : null;
+      const returnedGrade = readReturnedGrade(grade);
+      // A submission's own score wins over anything recorded before it came in.
+      const returned: Score | null =
+        returnedGrade && returnedGrade.points !== null ? returnedGrade : history.returned;
       const current: Score | null = grade ?? history.latest;
       const hasDraft = current !== null &&
         (returned ? !sameScore(current, returned) : current.points !== null);
       scores.set(item.id, {
-        returned, hasDraft, excused: history.excused, late: Boolean(grade && submission.isLate),
+        returned,
+        hasDraft,
+        submitted: Boolean(submission && submission.status !== SubmissionStatus.ASSIGNED),
+        excused: history.excused,
+        late: Boolean(grade && submission?.isLate),
       });
       shown.set(item.id, {
         points: returned?.points ?? null,

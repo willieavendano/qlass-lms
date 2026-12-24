@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { labelClass, outOf, refOf, send, type GradebookCell, type Item, type Student } from "./shared";
@@ -32,6 +32,7 @@ export function ScorePanel({ api, classId, item, student, cell, onSaved, onClose
   onSaved: () => void; onClose: () => void;
 }) {
   const [points, setPoints] = useState(String((cell.draft ?? cell).points ?? ""));
+  const pointsInput = useRef<HTMLInputElement>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -60,8 +61,14 @@ export function ScorePanel({ api, classId, item, student, cell, onSaved, onClose
     if (failure) setError(failure);
     else onSaved();
   }
-  const saveScore = (returned: boolean) =>
-    save({ action: "SCORE", points: points === "" ? null : Number(points), returned });
+  function saveScore(returned: boolean) {
+    // Browsers report unreadable input such as "8e" as an empty value.
+    if (pointsInput.current?.validity.badInput) return setError("That isn't a number. Check the points.");
+    if (points === "") return setError("Enter a score, or use Clear score to remove one.");
+    void save({ action: "SCORE", points: Number(points), returned });
+  }
+  // A returned score is only cleared by returning the change, with a reason.
+  const clearScore = () => save({ action: "SCORE", points: null, returned: cell.points !== null });
 
   return (
     <div className="space-y-4">
@@ -87,7 +94,7 @@ export function ScorePanel({ api, classId, item, student, cell, onSaved, onClose
         <div className="space-y-2">
           <label className={labelClass}>
             Points{item.maxPoints != null && ` out of ${item.maxPoints}`}
-            <Input className="mt-1 w-32" type="number" min={0} step="0.01" value={points}
+            <Input ref={pointsInput} className="mt-1 w-32" type="number" min={0} step="0.01" value={points}
               onChange={(e) => setPoints(e.target.value)} />
           </label>
           <p className="text-xs text-slate-500">
@@ -99,6 +106,9 @@ export function ScorePanel({ api, classId, item, student, cell, onSaved, onClose
             <Button size="sm" variant="outline" disabled={saving} onClick={() => saveScore(false)}>
               Save privately
             </Button>
+            {(cell.points !== null || cell.draft) && (
+              <Button size="sm" variant="ghost" disabled={saving} onClick={clearScore}>Clear score</Button>
+            )}
           </div>
         </div>
       )}

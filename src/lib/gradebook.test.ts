@@ -24,6 +24,29 @@ describe("csvCell", () => {
   });
 });
 
+describe("csvCell and spreadsheet formulas", () => {
+  it.each([
+    ['=HYPERLINK("http://example.invalid/")', '"\'=HYPERLINK(""http://example.invalid/"")"'],
+    ["=1+1", "'=1+1"],
+    ["@SUM(A1)", "'@SUM(A1)"],
+    ["\t=1+1", "'\t=1+1"],
+    ["\r=1+1", '"\'\r=1+1"'],
+    // Text is always made safe, even a harmless name: "-Lee" and "-2+3" look alike.
+    ["-Lee", "'-Lee"],
+    ["+1 555 0100", "'+1 555 0100"],
+  ])("defuses %j", (value, expected) => {
+    expect(csvCell(value)).toBe(expected);
+  });
+
+  it("leaves numbers and ordinary text exactly as they were", () => {
+    expect(csvCell(-5)).toBe("-5");
+    expect(csvCell(0)).toBe("0");
+    for (const text of ["Ada", "O'Neil", "Lab 1 (/10)", "85.7%", "a=b", "Anne-Marie", "7.5", ""]) {
+      expect(csvCell(text)).toBe(text);
+    }
+  });
+});
+
 describe("buildGradebookCsv", () => {
   const students: GradebookStudent[] = [
     { id: "s1", name: "Ada Lovelace", email: "ada@example.edu" },
