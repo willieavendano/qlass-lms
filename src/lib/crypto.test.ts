@@ -18,9 +18,31 @@ describe("crypto", () => {
     expect(encryptSecret("same")).not.toBe(encryptSecret("same"));
   });
 
-  it("throws on tampered ciphertext", () => {
-    const enc = encryptSecret("hello");
-    const tampered = enc.slice(0, -2) + (enc.endsWith("a") ? "b" : "a");
-    expect(() => decryptSecret(tampered)).toThrow();
+  // Flip one bit in the decoded bytes. Editing the base64 text instead can
+  // decode to the same bytes, which made this test pass only most of the time.
+  function flipBit(enc: string, part: number): string {
+    const parts = enc.split(":");
+    const bytes = Buffer.from(parts[part], "base64");
+    bytes[bytes.length - 1] ^= 1;
+    parts[part] = bytes.toString("base64");
+    return parts.join(":");
+  }
+
+  it.each([
+    ["IV", 0],
+    ["auth tag", 1],
+    ["ciphertext", 2],
+  ])("throws when the %s is tampered with", (_name, part) => {
+    for (let i = 0; i < 64; i++) {
+      const enc = encryptSecret("hello");
+      const tampered = flipBit(enc, part);
+      expect(tampered).not.toBe(enc);
+      expect(() => decryptSecret(tampered)).toThrow();
+    }
+  });
+
+  it("throws on a truncated value", () => {
+    const [iv, tag] = encryptSecret("hello").split(":");
+    expect(() => decryptSecret(`${iv}:${tag}`)).toThrow("Malformed ciphertext.");
   });
 });
