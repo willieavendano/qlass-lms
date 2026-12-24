@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -125,63 +126,84 @@ export default function ClassSettingsPage({
   }
 
   return (
-    <form onSubmit={save} className="max-w-md space-y-4">
-      <div>
-        <label htmlFor="class-settings-name" className="text-sm font-medium">
-          Class name
-        </label>
-        <Input
-          id="class-settings-name"
-          className="mt-1"
-          required
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.target.value })}
-        />
-      </div>
-      <div>
-        <label htmlFor="class-settings-section" className="text-sm font-medium">
-          Section
-        </label>
-        <Input
-          id="class-settings-section"
-          className="mt-1"
-          value={form.section}
-          onChange={(e) => setForm({ ...form, section: e.target.value })}
-        />
-      </div>
-      <div>
-        <label htmlFor="class-settings-color" className="text-sm font-medium">
-          Banner color
-        </label>
-        <Input
-          id="class-settings-color"
-          type="color"
-          className="mt-1 h-10 w-20"
-          value={form.bannerColor}
-          onChange={(e) => setForm({ ...form, bannerColor: e.target.value })}
-        />
-      </div>
-      {form.joinCode && (
+    <div className="max-w-md space-y-8">
+      <form onSubmit={save} className="space-y-4">
         <div>
-          <span className="text-sm font-medium">Join code</span>
-          <p className="mt-1 font-mono text-teal-800 dark:text-teal-300">
-            {form.joinCode}
-          </p>
+          <label htmlFor="class-settings-name" className="text-sm font-medium">
+            Class name
+          </label>
+          <Input
+            id="class-settings-name"
+            className="mt-1"
+            required
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+          />
         </div>
-      )}
-      {saveMessage && (
-        <p className="text-sm text-teal-700 dark:text-teal-400" role="status">
-          {saveMessage}
+        <div>
+          <label htmlFor="class-settings-section" className="text-sm font-medium">
+            Section
+          </label>
+          <Input
+            id="class-settings-section"
+            className="mt-1"
+            value={form.section}
+            onChange={(e) => setForm({ ...form, section: e.target.value })}
+          />
+        </div>
+        <div>
+          <label htmlFor="class-settings-color" className="text-sm font-medium">
+            Banner color
+          </label>
+          <Input
+            id="class-settings-color"
+            type="color"
+            className="mt-1 h-10 w-20"
+            value={form.bannerColor}
+            onChange={(e) => setForm({ ...form, bannerColor: e.target.value })}
+          />
+        </div>
+        {form.joinCode && (
+          <div>
+            <span className="text-sm font-medium">Join code</span>
+            <p className="mt-1 font-mono text-teal-800 dark:text-teal-300">
+              {form.joinCode}
+            </p>
+          </div>
+        )}
+        {saveMessage && (
+          <p className="text-sm text-teal-700 dark:text-teal-400" role="status">
+            {saveMessage}
+          </p>
+        )}
+        {saveError && (
+          <p className="text-sm text-red-600 dark:text-red-400" role="alert">
+            {saveError}
+          </p>
+        )}
+        <Button type="submit" disabled={saving}>
+          {saving ? "Saving…" : "Save settings"}
+        </Button>
+      </form>
+      <section className="space-y-2 border-t border-slate-200 pt-6 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
+        <h2 className="font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          Class data
+        </h2>
+        <p>
+          <strong>Export:</strong> use Export grades on the{" "}
+          <Link href={`/class/${params.id}/classwork`} className="text-teal-700 underline dark:text-teal-400">
+            Classwork page
+          </Link>{" "}
+          for returned grades. Each download is logged.
         </p>
-      )}
-      {saveError && (
-        <p className="text-sm text-red-600 dark:text-red-400" role="alert">
-          {saveError}
+        <p>
+          <strong>Delete:</strong> a class cannot be deleted here. Ask your{" "}
+          <Link href="/privacy#contact" className="text-teal-700 underline dark:text-teal-400">
+            privacy contact
+          </Link>
+          , and export what you need first.
         </p>
-      )}
-      <Button type="submit" disabled={saving}>
-        {saving ? "Saving…" : "Save settings"}
-      </Button>
-    </form>
+      </section>
+    </div>
   );
 }

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { checkAccountDeletion } from "./account-deletion-flow.mjs";
 import { checkCurriculum } from "./curriculum-flow.mjs";
 import { checkExport } from "./export-flow.mjs";
+import { checkPrivacy } from "./privacy-flow.mjs";
 import { checkRecords } from "./records-flow.mjs";
 import { checkWorker, mockProvider } from "./worker-flow.mjs";
 import { checkTeacherFlow } from "./teacher-flow.mjs";
@@ -159,6 +160,7 @@ test("teacher review → private save → release → submission → returned gr
   await checkExport({ teach, learn, builds, uploadDir, drafts });
   await checkRecords({ db, admin, teach, learn, origin, student });
   await checkAccountDeletion({ db, actor });
+  await checkPrivacy({ db, actor, origin });
   const release = { updatedAt: hidden.post.updatedAt, publish: true };
   await learn(hiddenPath, "PATCH", release, 403);
   await teach(hiddenPath, "PATCH", release);

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { readReturnedGrade, returnedGradeSelect } from "@/lib/returned-grade";
 import { requireClassAccess } from "@/lib/permissions";
+import { recordDataExport } from "@/lib/audit";
 import {
   buildGradebookCsv,
   type GradebookStudent,
@@ -90,6 +91,9 @@ export async function GET(
 
   const csv = buildGradebookCsv(students, assignments, grades);
 
+  // Audited before release: if this write fails, nothing is downloaded.
+  await recordDataExport(session.user.id, "CLASS_GRADES", klass.id);
+
   const slug =
     klass.name
       .replace(/[^a-z0-9]+/gi, "-")
@@ -106,4 +110,10 @@ export async function GET(
       "Cache-Control": "no-store",
     },
   });
+}
+
+// Next answers HEAD by running GET, which would log a download that never
+// happened. Refuse it instead.
+export function HEAD() {
+  return new NextResponse(null, { status: 405, headers: { Allow: "GET" } });
 }

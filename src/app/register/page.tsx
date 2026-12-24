@@ -84,6 +84,13 @@ export default function RegisterPage() {
               New accounts start as student accounts. Teachers: ask your Qlass
               administrator to upgrade your account to teacher access.
             </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Before you join, read{" "}
+              <Link href="/privacy" className="text-teal-700 underline dark:text-teal-400">
+                what Qlass stores and who can see it
+              </Link>
+              .
+            </p>
             {error && (
               <p className="text-sm text-amber-700" role="alert">
                 {typeof error === "string" ? error : "Check your input"}

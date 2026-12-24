@@ -346,6 +346,11 @@ model SystemSettings {
   aiModel         String?
   aiApiKeyEnc     String?  @db.Text
   aiWebSearch     Boolean  @default(false)
+  // Instance-wide alpha indicator. On until an admin turns it off.
+  alphaMode       Boolean  @default(true)
+  // Published on the public privacy page. Null means nobody has been named.
+  privacyContactName  String?
+  privacyContactEmail String?
   updatedAt       DateTime @updatedAt
 }
 
@@ -465,6 +470,19 @@ model AccountChange {
   createdAt DateTime @default(now())
 
   @@index([targetId, createdAt])
+}
+
+// Append-only record of who downloaded personal data. Ids only: never the
+// exported content, names or addresses. Survives account and class removal.
+model DataExport {
+  id        String   @id @default(cuid())
+  actorId   String
+  kind      String   // ACCOUNT | CLASS_GRADES
+  subjectId String   // the user or class the export is about
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([subjectId, createdAt])
 }
 
 // ---------------------------------------------------------------------------

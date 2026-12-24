@@ -30,12 +30,14 @@ export default function AdminPage() {
   const { data: session } = useSession();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
 
   async function updateAccount(user: User, change: Partial<Pick<User, "systemRole" | "suspended">>) {
-    const action = change.systemRole ? "Change role to " + change.systemRole : change.suspended ? "Suspend access" : "Restore access";
+    const action = change.systemRole ? "Change role to " + change.systemRole : change.suspended ? "Deactivate access" : "Reactivate access";
     if (!window.confirm(action + " for " + user.email + "?")) return;
     setSaving(true);
     setError("");
+    setStatus("");
     try {
       const res = await fetch("/api/admin/users/" + user.id, {
         method: "PATCH",
@@ -45,6 +47,13 @@ export default function AdminPage() {
       if (!res.ok) throw new Error();
       const result = await res.json();
       setUsers((current) => current.map((u) => u.id === user.id ? result.user : u));
+      if (change.suspended) {
+        const left: number = result.classesWithoutTeacher ?? 0;
+        setStatus(
+          user.email + " is deactivated. Their work and grades are kept." +
+          (left ? ` ${left} ${left === 1 ? "class now has" : "classes now have"} no active teacher.` : "")
+        );
+      }
     } catch {
       setError("Could not save this change. Refresh and try again.");
     } finally {
@@ -69,6 +78,16 @@ export default function AdminPage() {
         </p>
       </Link>
 
+      <Link
+        href="/admin/privacy"
+        className="mb-8 block rounded-xl border p-4 hover:border-teal-600 dark:border-slate-800"
+      >
+        <p className="font-semibold">Privacy &amp; alpha →</p>
+        <p className="text-sm text-slate-500">
+          Alpha indicator, privacy contact, and the log of account changes and exports.
+        </p>
+      </Link>
+
       <div className="mb-8 grid gap-4 sm:grid-cols-4">
         {Object.entries(stats).map(([key, value]) => (
           <div
@@ -81,7 +100,13 @@ export default function AdminPage() {
         ))}
       </div>
 
+      <p className="mb-4 text-sm text-slate-600 dark:text-slate-400">
+        Deactivate someone who has left or who cannot delete their own account. They are signed out
+        at their next request and cannot sign in, while their posts, submissions and grades stay.
+        You can reactivate them later.
+      </p>
       {error && <p role="alert">{error}</p>}
+      <p role="status" className={status ? "mb-2 text-sm font-medium" : "sr-only"}>{status}</p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left dark:border-slate-800">
@@ -110,7 +135,7 @@ export default function AdminPage() {
                   ))}
                 </select>
               </td>
-              <td>{u.suspended ? "Suspended" : "Active"}</td>
+              <td>{u.suspended ? "Deactivated" : "Active"}</td>
               <td>
                 <Button
                   variant="outline"
@@ -118,7 +143,7 @@ export default function AdminPage() {
                   disabled={saving || u.id === session?.user.id}
                   onClick={() => updateAccount(u, { suspended: !u.suspended })}
                 >
-                  {u.suspended ? "Restore" : "Suspend"}
+                  {u.suspended ? "Reactivate" : "Deactivate"}
                 </Button>
               </td>
             </tr>
