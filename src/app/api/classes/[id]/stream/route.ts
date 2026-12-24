@@ -60,10 +60,12 @@ export async function GET(
   const includeDraftsRequested =
     rawIncludeDrafts === "1" || rawIncludeDrafts === "true";
 
+  // `drafts=only` lists hidden posts by themselves; students get a 403.
+  const onlyDrafts = searchParams.get("drafts") === "only";
   const statuses = visibleStreamStatuses(
     membership.role,
-    includeDraftsRequested
-  );
+    includeDraftsRequested || onlyDrafts
+  ).filter((status) => !onlyDrafts || status === PostStatus.DRAFT);
   if (!statuses.length) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }

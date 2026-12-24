@@ -3,10 +3,20 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
-import { Download, RefreshCw, CheckCircle2, XCircle } from "lucide-react";
+import { Download, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import {
+  DEFAULT_OPTIONS,
+  type CoursePreview,
+  type ImportLog,
+  type ImportLogSummary,
+  type ImportOptions,
+} from "@/lib/classroom-import-types";
+import { timeAgo } from "@/lib/utils";
+import { COURSE_STATUS, ImportLogView } from "./import-log";
+import { ImportPreview } from "./import-preview";
 
 // Sensitive Classroom + Drive scopes requested only at connect time (mirrors
 // CONNECT_SCOPES in src/lib/google.ts — kept here client-side to avoid importing
@@ -34,16 +44,7 @@ type Course = {
   importedClassId: string | null;
 };
 
-type ImportResult = {
-  courseId: string;
-  status: "imported" | "updated" | "failed";
-  classId?: string;
-  className?: string;
-  counts?: Record<string, number>;
-  error?: string;
-};
-
-const OPTION_LABELS: { key: string; label: string }[] = [
+const OPTION_LABELS: { key: keyof ImportOptions; label: string }[] = [
   { key: "importStudents", label: "Students & roster" },
   { key: "importCoursework", label: "Coursework" },
   { key: "importAnnouncements", label: "Announcements" },
@@ -58,11 +59,13 @@ export default function ImportPage() {
   );
   const [courses, setCourses] = useState<Course[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [options, setOptions] = useState<Record<string, boolean>>(
-    Object.fromEntries(OPTION_LABELS.map((o) => [o.key, true]))
-  );
-  const [importing, setImporting] = useState(false);
-  const [results, setResults] = useState<ImportResult[] | null>(null);
+  const [options, setOptions] = useState<ImportOptions>(DEFAULT_OPTIONS);
+  const [busy, setBusy] = useState<"" | "preview" | "import" | "retry" | "open">("");
+  const [error, setError] = useState("");
+  // The dry run or the log replaces the course list until dismissed.
+  const [preview, setPreview] = useState<CoursePreview[] | null>(null);
+  const [log, setLog] = useState<ImportLog | null>(null);
+  const [history, setHistory] = useState<ImportLogSummary[]>([]);
   const [demo, setDemo] = useState(false);
 
   const load = useCallback(async () => {
@@ -82,9 +85,16 @@ export default function ImportPage() {
     setState("ready");
   }, []);
 
+  // The log is kept in Qlass, so it stays readable without a Google link.
+  const loadHistory = useCallback(async () => {
+    const res = await fetch("/api/import/classroom/runs").catch(() => null);
+    if (res?.ok) setHistory((await res.json()).runs ?? []);
+  }, []);
+
   useEffect(() => {
-    load();
-  }, [load]);
+    load().catch(() => setState("error"));
+    loadHistory();
+  }, [load, loadHistory]);
 
   function connect() {
     signIn(
@@ -107,22 +117,73 @@ export default function ImportPage() {
     });
   }
 
-  async function runImport() {
-    setImporting(true);
-    setResults(null);
-    const res = await fetch("/api/import/classroom/import", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ courseIds: Array.from(selected), options }),
-    });
-    const data = await res.json();
-    setImporting(false);
-    if (res.ok) {
-      setResults(data.results ?? []);
-      load(); // refresh alreadyImported flags
-    } else if (res.status === 409) {
-      setState("connect");
+  async function request<T>(kind: typeof busy, path: string, body?: unknown): Promise<T | null> {
+    setBusy(kind);
+    setError("");
+    try {
+      const res = await fetch(`/api/import/classroom${path}`, {
+        method: kind === "open" ? "GET" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) return data as T;
+      if (data.reason) {
+        setPreview(null);
+        setLog(null);
+        setState("connect");
+      } else {
+        setError(typeof data.error === "string" ? data.error : "Something went wrong. Try again.");
+      }
+    } catch {
+      setError(
+        kind === "import" || kind === "retry"
+          ? "The connection dropped. The import may still be running, so check Recent imports before trying again."
+          : "Check your connection and try again."
+      );
+    } finally {
+      setBusy("");
     }
+    return null;
+  }
+
+  async function runPreview() {
+    const data = await request<{ courses: CoursePreview[] }>("preview", "/preview", {
+      courseIds: Array.from(selected),
+      options,
+    });
+    if (!data) return;
+    const names = new Map(courses.map((c) => [c.id, c.name]));
+    setPreview(data.courses.map((c) => ({ ...c, name: c.name || names.get(c.courseId) || "Google Classroom course" })));
+  }
+
+  const importable = (preview ?? []).filter((c) => c.token);
+
+  async function runImport() {
+    const data = await request<{ run: ImportLog }>("import", "/import", {
+      courses: importable.map((c) => ({ courseId: c.courseId, name: c.name.slice(0, 200), token: c.token })),
+      options,
+    });
+    loadHistory();
+    if (!data) return;
+    setPreview(null);
+    setSelected(new Set());
+    setLog(data.run);
+    load().catch(() => setState("error")); // refresh alreadyImported flags
+  }
+
+  async function openLog(id: string) {
+    const data = await request<{ run: ImportLog }>("open", `/runs/${id}`);
+    if (!data) return;
+    setPreview(null);
+    setLog(data.run);
+  }
+
+  async function retry() {
+    if (!log) return;
+    const data = await request<{ run: ImportLog }>("retry", `/runs/${log.id}/retry`);
+    loadHistory();
+    if (data) setLog(data.run);
   }
 
   return (
@@ -139,18 +200,72 @@ export default function ImportPage() {
         </Link>
       </div>
 
-      {demo && state === "ready" && (
+      {demo && state === "ready" && !preview && !log && (
         <p className="mb-4 text-sm text-slate-500">
-          Demo mode is on — these are built-in sample courses. Importing creates
+          Demo mode is on. These are built-in sample courses. Importing creates
           real classes so you can click through the result.
         </p>
       )}
 
-      {state === "loading" && (
+      {error && (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300"
+        >
+          {error}
+        </p>
+      )}
+
+      {log && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-lg font-semibold tracking-tight">
+              {log.retryOfId ? "Retry" : "Import"} from {timeAgo(log.createdAt)}
+            </h2>
+            <Button size="sm" variant="outline" onClick={() => setLog(null)}>
+              Back to courses
+            </Button>
+          </div>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Imported assignments and announcements are hidden drafts. Release them from Classwork and
+            Stream. Grades stay private until you return them.
+          </p>
+          <ImportLogView log={log} retrying={busy === "retry"} onRetry={retry} />
+        </div>
+      )}
+
+      {preview && !log && (
+        <div className="space-y-4">
+          <h2 className="font-display text-lg font-semibold tracking-tight">Preview</h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Nothing has been written yet. New assignments and announcements arrive as hidden drafts, grades
+            stay private, and no one is notified. Listed students and co-teachers are added to the class.
+          </p>
+          <ImportPreview courses={preview} />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={runImport} disabled={busy !== "" || importable.length === 0}>
+              <Download className="h-4 w-4" aria-hidden />
+              {busy === "import"
+                ? "Importing…"
+                : `Import ${importable.length} course${importable.length === 1 ? "" : "s"}`}
+            </Button>
+            <Button variant="ghost" onClick={() => setPreview(null)} disabled={busy !== ""}>
+              Back
+            </Button>
+            {busy === "import" && (
+              <span className="text-sm text-slate-500">
+                This can take a few minutes for large classes with files.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {state === "loading" && !log && (
         <p className="text-slate-500">Loading your Google Classroom courses…</p>
       )}
 
-      {state === "error" && (
+      {state === "error" && !log && (
         <Card>
           <CardContent className="space-y-3 pt-6">
             <p className="text-slate-700 dark:text-slate-300">
@@ -164,7 +279,7 @@ export default function ImportPage() {
         </Card>
       )}
 
-      {state === "connect" && (
+      {state === "connect" && !log && (
         <Card>
           <CardContent className="space-y-4 pt-6">
             <p className="text-slate-700 dark:text-slate-300">
@@ -180,7 +295,7 @@ export default function ImportPage() {
         </Card>
       )}
 
-      {state === "ready" && (
+      {state === "ready" && !preview && !log && (
         <div className="space-y-6">
           {/* Options */}
           <Card>
@@ -233,7 +348,7 @@ export default function ImportPage() {
                       <span className="font-medium">{c.name}</span>
                       {c.alreadyImported && (
                         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-900 dark:text-amber-200">
-                          Already imported · re-import to update
+                          Already imported · preview to see what’s new
                         </span>
                       )}
                     </div>
@@ -255,77 +370,41 @@ export default function ImportPage() {
             </div>
           )}
 
-          <div className="flex items-center gap-3">
-            <Button
-              onClick={runImport}
-              disabled={selected.size === 0 || importing}
-            >
-              <Download className="h-4 w-4" aria-hidden />
-              {importing
-                ? "Importing…"
-                : `Import ${selected.size || ""} course${
-                    selected.size === 1 ? "" : "s"
-                  }`}
-            </Button>
-            {importing && (
-              <span className="text-sm text-slate-500">
-                This can take a minute for large classes with attachments.
-              </span>
-            )}
-          </div>
-
-          {/* Results */}
-          {results && (
-            <div className="space-y-2">
-              <h2 className="text-sm font-semibold">Results</h2>
-              {results.map((r) => (
-                <div
-                  key={r.courseId}
-                  className="flex items-start gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800"
-                >
-                  {r.status === "failed" ? (
-                    <XCircle className="mt-0.5 h-4 w-4 text-amber-600" aria-hidden />
-                  ) : (
-                    <CheckCircle2
-                      className="mt-0.5 h-4 w-4 text-teal-700"
-                      aria-hidden
-                    />
-                  )}
-                  <div className="flex-1">
-                    <p className="font-medium">
-                      {r.className ?? r.courseId} — {r.status}
-                    </p>
-                    {r.error && (
-                      <p className="text-amber-700 dark:text-amber-400">
-                        {r.error}
-                      </p>
-                    )}
-                    {r.counts && (
-                      <p className="text-xs text-slate-500">
-                        {Object.entries(r.counts)
-                          .filter(([, v]) => v > 0)
-                          .map(([k, v]) => `${v} ${k}`)
-                          .join(" · ") || "no new items"}
-                      </p>
-                    )}
-                    {r.classId && r.status !== "failed" && (
-                      <Link
-                        href={`/class/${r.classId}/stream`}
-                        className="text-xs text-teal-700 hover:underline"
-                      >
-                        Open class →
-                      </Link>
-                    )}
-                  </div>
-                </div>
-              ))}
-              <p className="pt-2 text-xs text-slate-500">
-                Imported students appear in the roster but can&apos;t sign in
-                until they register or sign in with Google using the same email.
-              </p>
-            </div>
-          )}
+          <Button onClick={runPreview} disabled={selected.size === 0 || busy !== ""}>
+            {busy === "preview" ? "Reading Google Classroom…" : "Preview import"}
+          </Button>
         </div>
+      )}
+
+      {!log && !preview && history.length > 0 && (
+        <section className="mt-10" aria-labelledby="recent-imports">
+          <h2 id="recent-imports" className="mb-3 text-sm font-semibold">
+            Recent imports
+          </h2>
+          <ul className="space-y-2">
+            {history.map((run) => (
+              <li key={run.id}>
+                <button
+                  type="button"
+                  onClick={() => openLog(run.id)}
+                  disabled={busy !== ""}
+                  className="w-full rounded-xl border border-slate-200 p-4 text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 dark:border-slate-800 dark:hover:bg-slate-900"
+                >
+                  <span className="text-xs text-slate-500">
+                    {run.retryOfId ? "Retry, " : ""}
+                    {timeAgo(run.createdAt)}
+                  </span>
+                  {run.courses.map((course, i) => (
+                    <span key={i} className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span className="min-w-0 break-words font-medium">{course.name}</span>
+                      <Badge variant={COURSE_STATUS[course.status].variant}>{COURSE_STATUS[course.status].label}</Badge>
+                    </span>
+                  ))}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

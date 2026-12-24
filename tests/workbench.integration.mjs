@@ -4,6 +4,7 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkAccountDeletion } from "./account-deletion-flow.mjs";
+import { checkClassroomImport } from "./classroom-import-flow.mjs";
 import { checkCurriculum } from "./curriculum-flow.mjs";
 import { checkExport } from "./export-flow.mjs";
 import { checkRecords } from "./records-flow.mjs";
@@ -37,6 +38,7 @@ test("teacher review → private save → release → submission → returned gr
       PATH: process.env.PATH, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
       PORT: "34817", NEXTAUTH_URL: origin, NEXTAUTH_SECRET: secret,
       DATABASE_URL: url.href, DIRECT_URL: url.href, STORAGE_PROVIDER: "local", UPLOAD_DIR: uploadDir,
+      CLASSROOM_DEMO_MODE: "true",
     },
     stdio: "inherit",
   });
@@ -159,6 +161,7 @@ test("teacher review → private save → release → submission → returned gr
   await checkExport({ teach, learn, builds, uploadDir, drafts });
   await checkRecords({ db, admin, teach, learn, origin, student });
   await checkAccountDeletion({ db, actor });
+  await checkClassroomImport({ db, actor, admin, learn, guardian, origin, uploadDir, url });
   const release = { updatedAt: hidden.post.updatedAt, publish: true };
   await learn(hiddenPath, "PATCH", release, 403);
   await teach(hiddenPath, "PATCH", release);

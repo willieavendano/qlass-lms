@@ -15,6 +15,8 @@ type Post = {
   id: string;
   title: string;
   content: string | null;
+  type: string;
+  updatedAt: string;
   publishedAt: string;
   author: { name: string | null; image: string | null };
   _count: { comments: number };
@@ -25,6 +27,22 @@ export default function StreamPage({ params }: { params: { id: string } }) {
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [isTeacher, setIsTeacher] = useState(false);
+
+  const [error, setError] = useState("");
+  const [drafts, setDrafts] = useState<Post[]>([]);
+  const [moreDrafts, setMoreDrafts] = useState<string | null>(null);
+
+  const loadDrafts = useCallback(
+    async (cursor?: string) => {
+      const query = "drafts=only&limit=50" + (cursor ? `&cursor=${cursor}` : "");
+      const res = await fetch(`/api/classes/${params.id}/stream?${query}`).catch(() => null);
+      if (!res?.ok) return;
+      const d = await res.json();
+      setDrafts((prev) => (cursor ? [...prev, ...d.posts] : d.posts));
+      setMoreDrafts(d.nextCursor);
+    },
+    [params.id]
+  );
 
   const load = useCallback(() => {
     fetch(`/api/classes/${params.id}/stream`)
@@ -41,6 +59,10 @@ export default function StreamPage({ params }: { params: { id: string } }) {
     load();
   }, [load]);
 
+  useEffect(() => {
+    if (isTeacher) loadDrafts();
+  }, [isTeacher, loadDrafts]);
+
   async function postAnnouncement(e: React.FormEvent) {
     e.preventDefault();
     await fetch(`/api/classes/${params.id}/stream`, {
@@ -53,8 +75,25 @@ export default function StreamPage({ params }: { params: { id: string } }) {
     load();
   }
 
+  async function release(post: Post) {
+    if (!window.confirm("Post this announcement and notify the class?")) return;
+    const res = await fetch(`/api/classes/${params.id}/stream/${post.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publish: true, updatedAt: post.updatedAt }),
+    }).catch(() => null);
+    setError(res?.ok ? "" : "This announcement was not posted. Check the latest version and try again.");
+    load();
+    loadDrafts();
+  }
+
   return (
     <div className="space-y-6">
+      {error && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
       {isTeacher && (
         <Card>
           <CardContent className="space-y-3 pt-6">
@@ -75,6 +114,41 @@ export default function StreamPage({ params }: { params: { id: string } }) {
             </form>
           </CardContent>
         </Card>
+      )}
+
+      {isTeacher && drafts.length > 0 && (
+        <section aria-labelledby="hidden-posts">
+          <h2 id="hidden-posts" className="mb-2 text-sm font-semibold">
+            Hidden from students
+          </h2>
+          <Card>
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+              {drafts.map((post) => (
+                <li key={post.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words text-sm font-medium">{post.title}</p>
+                    {post.content && post.content !== post.title && (
+                      <details className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                        <summary className="cursor-pointer text-xs text-teal-700 dark:text-teal-400">Read all</summary>
+                        <p className="mt-1 whitespace-pre-wrap break-words">{post.content}</p>
+                      </details>
+                    )}
+                  </div>
+                  {post.type === "ANNOUNCEMENT" && (
+                    <Button size="sm" variant="outline" onClick={() => release(post)}>
+                      Post to class
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Card>
+          {moreDrafts && (
+            <Button size="sm" variant="ghost" className="mt-2" onClick={() => loadDrafts(moreDrafts)}>
+              Show more
+            </Button>
+          )}
+        </section>
       )}
 
       {posts.length === 0 ? (

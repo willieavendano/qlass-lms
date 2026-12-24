@@ -34,7 +34,11 @@ export async function GET(
     },
   });
   const categories = await prisma.assignmentCategory.findMany({
-    where: { classId: params.id },
+    where: {
+      classId: params.id,
+      // Topic names can give away hidden classwork.
+      ...(membership.role === "STUDENT" ? { posts: { some: { status: "PUBLISHED" } } } : {}),
+    },
     orderBy: { order: "asc" },
   });
   return NextResponse.json({ posts, categories });

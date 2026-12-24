@@ -1,667 +1,938 @@
-import { randomUUID } from "crypto";
-import type { classroom_v1, drive_v3 } from "googleapis";
-import {
-  ClassRole,
-  PostStatus,
-  PostType,
-  SubmissionStatus,
-  SystemRole,
-} from "@prisma/client";
+/**
+ * Google Classroom import: dry run, confirmed import, saved log, and retry of
+ * whatever failed.
+ *
+ * An import never releases anything. Posts are created as drafts, grades are
+ * saved unreturned, and no notification or email is sent. The rules for what
+ * is created, refreshed or left alone live in classroom-plan.ts.
+ */
+import { randomUUID } from "node:crypto";
+import { ClassRole, PostStatus, PostType, Prisma, SystemRole } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getClassroomClient, getDriveClient } from "@/lib/google";
-import { generateUniqueJoinCode } from "@/lib/utils";
+import { demoSource, isDemoMode } from "@/lib/classroom-demo";
+import {
+  announcementTitle,
+  buildPlan,
+  decideSubmission,
+  RELEASED_FILE_REASON,
+  type CoursePlan,
+  type PlannedFile,
+  type PlannedSubmission,
+  type PlannedWork,
+} from "@/lib/classroom-plan";
+import {
+  describeFailure,
+  googleSource,
+  ImportFailure,
+  SAVE_REASON,
+  type ClassroomSource,
+} from "@/lib/classroom-source";
+import {
+  DEFAULT_OPTIONS,
+  emptyImportCounts,
+  type CountKind,
+  type CoursePreview,
+  type CourseStatus,
+  type ImportCounts,
+  type ImportLog,
+  type ImportLogItem,
+  type ImportLogSummary,
+  type ImportOptions,
+  type ItemKind,
+  type ItemOutcome,
+  type RunStatus,
+} from "@/lib/classroom-import-types";
+import { GoogleNotConnectedError } from "@/lib/google";
+import { requireTeacherInClass } from "@/lib/permissions";
+import { hashOf } from "@/lib/curriculum-placement";
 import { putObject } from "@/lib/storage";
+import { withSubmissionTransaction } from "@/lib/submission-transaction";
+import { sanitizeUploadFileName } from "@/lib/upload-access";
+import { generateUniqueJoinCode } from "@/lib/utils";
 
-export type ImportOptions = {
-  importStudents: boolean;
-  importAnnouncements: boolean;
-  importCoursework: boolean;
-  importSubmissions: boolean;
-  importGrades: boolean;
-  importAttachments: boolean;
-};
+export const importOptionsSchema = z
+  .object({
+    importStudents: z.boolean(),
+    importAnnouncements: z.boolean(),
+    importCoursework: z.boolean(),
+    importSubmissions: z.boolean(),
+    importGrades: z.boolean(),
+    importAttachments: z.boolean(),
+  })
+  .partial()
+  .transform((options): ImportOptions => ({ ...DEFAULT_OPTIONS, ...options }));
 
-export const DEFAULT_OPTIONS: ImportOptions = {
-  importStudents: true,
-  importAnnouncements: true,
-  importCoursework: true,
-  importSubmissions: true,
-  importGrades: true,
-  importAttachments: true,
-};
+const STALE_REASON = "This course changed after the preview, so nothing was written. Preview it again.";
+const BUSY_REASON = "Another import of this course is still running. Try again when it finishes.";
+const INTERRUPTED_REASON = "The import was interrupted before this finished. Retry to pick up where it stopped.";
+const SETTLED_REASON = "Nothing left to do. It is already in Qlass, was released, or is no longer in Google Classroom.";
+const CLASS_GONE_REASON = "The imported class no longer exists in Qlass.";
 
-export type ImportCounts = {
-  teachers: number;
-  students: number;
-  categories: number;
-  assignments: number;
-  announcements: number;
-  submissions: number;
-  grades: number;
-  attachments: number;
-  attachmentErrors: number;
-};
+/** Longer than any single step, including a 50 MB download. */
+const INTERRUPTED_AFTER_MS = 10 * 60_000;
+const HEARTBEAT_MS = 5_000;
 
-export type ImportResult = {
-  courseId: string;
-  status: "imported" | "updated" | "failed";
-  classId?: string;
-  className?: string;
-  counts?: ImportCounts;
-  error?: string;
-};
-
-/** Paginate any Classroom list endpoint that returns { nextPageToken }. */
-async function paginate<T>(
-  fetchPage: (
-    pageToken?: string
-  ) => Promise<{ items: T[]; nextPageToken?: string }>
-): Promise<T[]> {
-  const all: T[] = [];
-  let pageToken: string | undefined;
-  do {
-    const { items, nextPageToken } = await fetchPage(pageToken);
-    all.push(...items);
-    pageToken = nextPageToken;
-  } while (pageToken);
-  return all;
-}
-
-/** Combine Classroom's split date + time (UTC) into a Date. */
-function toDueDate(
-  date?: classroom_v1.Schema$Date | null,
-  time?: classroom_v1.Schema$TimeOfDay | null
-): Date | null {
-  if (!date?.year || !date.month || !date.day) return null;
-  return new Date(
-    Date.UTC(
-      date.year,
-      date.month - 1,
-      date.day,
-      time?.hours ?? 23,
-      time?.minutes ?? 59
-    )
-  );
-}
-
-/** Map a Classroom courseWork/announcement state to a Qlass PostStatus. */
-function toPostStatus(state?: string | null): PostStatus {
-  return state === "PUBLISHED" ? PostStatus.PUBLISHED : PostStatus.DRAFT;
-}
-
-/** Map a Classroom submission state to a Qlass SubmissionStatus. */
-function toSubmissionStatus(
-  state?: string | null,
-  hasGrade?: boolean
-): SubmissionStatus {
-  if (state === "RETURNED") return SubmissionStatus.RETURNED;
-  if (state === "TURNED_IN") {
-    return hasGrade ? SubmissionStatus.GRADED : SubmissionStatus.TURNED_IN;
+export class ImportRequestError extends Error {
+  constructor(
+    readonly status: 404 | 409,
+    message: string
+  ) {
+    super(message);
+    this.name = "ImportRequestError";
   }
-  return SubmissionStatus.ASSIGNED;
 }
 
-const GOOGLE_EXPORT_MIME: Record<string, { mime: string; ext: string }> = {
-  "application/vnd.google-apps.document": {
-    mime: "application/pdf",
-    ext: ".pdf",
-  },
-  "application/vnd.google-apps.spreadsheet": {
-    mime: "application/pdf",
-    ext: ".pdf",
-  },
-  "application/vnd.google-apps.presentation": {
-    mime: "application/pdf",
-    ext: ".pdf",
-  },
-  "application/vnd.google-apps.drawing": {
-    mime: "image/png",
-    ext: ".png",
-  },
-};
+/** This run was settled as interrupted, so whoever retried it owns the work now. */
+class RunSuperseded extends Error {}
 
-/**
- * Download a Drive file (exporting Google-native docs to a portable format),
- * store it via the storage abstraction, and create an Attachment row.
- * Returns true on success. Failures are non-fatal (counted, not thrown).
- */
-async function importDriveAttachment(
-  drive: drive_v3.Drive,
-  uploaderId: string,
-  fileId: string,
-  fallbackName: string,
-  link: { postId?: string; submissionId?: string },
-  googleMaterialId: string | null
-): Promise<boolean> {
-  const meta = await drive.files.get({
-    fileId,
-    fields: "id,name,mimeType,size",
-    supportsAllDrives: true,
-  });
-  const sourceMime = meta.data.mimeType ?? "application/octet-stream";
-  let fileName = meta.data.name ?? fallbackName;
-  let mimeType = sourceMime;
-  let buffer: Buffer;
-
-  const exportTarget = GOOGLE_EXPORT_MIME[sourceMime];
-  if (exportTarget) {
-    const res = await drive.files.export(
-      { fileId, mimeType: exportTarget.mime },
-      { responseType: "arraybuffer" }
-    );
-    buffer = Buffer.from(res.data as ArrayBuffer);
-    mimeType = exportTarget.mime;
-    if (!fileName.endsWith(exportTarget.ext)) fileName += exportTarget.ext;
-  } else {
-    const res = await drive.files.get(
-      { fileId, alt: "media", supportsAllDrives: true },
-      { responseType: "arraybuffer" }
-    );
-    buffer = Buffer.from(res.data as ArrayBuffer);
-  }
-
-  const storageKey = `uploads/${randomUUID()}/${fileName}`;
-  await putObject(storageKey, buffer, mimeType);
-  await prisma.attachment.create({
-    data: {
-      fileName,
-      mimeType,
-      size: buffer.length,
-      storageKey,
-      uploaderId,
-      postId: link.postId ?? null,
-      submissionId: link.submissionId ?? null,
-      driveFileId: fileId,
-      googleMaterialId,
-    },
-  });
-  return true;
+export async function getSource(userId: string): Promise<ClassroomSource> {
+  return isDemoMode() ? demoSource : googleSource(userId);
 }
 
-/**
- * Import a single Google Classroom course into Qlass. Idempotent: keyed on
- * Google ids, re-running updates existing rows instead of duplicating.
- */
-export async function importCourse(
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
+// ---------------------------------------------------------------------------
+// Dry run
+// ---------------------------------------------------------------------------
+
+/** Reads Google and Qlass; writes nothing. */
+export async function previewImport(
   userId: string,
-  courseId: string,
-  options: ImportOptions
-): Promise<ImportResult> {
-  const counts: ImportCounts = {
-    teachers: 0,
-    students: 0,
-    categories: 0,
-    assignments: 0,
-    announcements: 0,
-    submissions: 0,
-    grades: 0,
-    attachments: 0,
-    attachmentErrors: 0,
-  };
-
-  try {
-    const classroom = await getClassroomClient(userId);
-
-    // --- Fetch everything from Google first ---
-    const course = (await classroom.courses.get({ id: courseId })).data;
-
-    const teachers = await paginate<classroom_v1.Schema$Teacher>(
-      async (pageToken) => {
-        const { data } = await classroom.courses.teachers.list({
-          courseId,
-          pageSize: 100,
-          pageToken,
-        });
-        return {
-          items: data.teachers ?? [],
-          nextPageToken: data.nextPageToken ?? undefined,
-        };
-      }
-    );
-
-    const students = options.importStudents
-      ? await paginate<classroom_v1.Schema$Student>(async (pageToken) => {
-          const { data } = await classroom.courses.students.list({
-            courseId,
-            pageSize: 100,
-            pageToken,
-          });
-          return {
-            items: data.students ?? [],
-            nextPageToken: data.nextPageToken ?? undefined,
-          };
-        })
-      : [];
-
-    const topics = await paginate<classroom_v1.Schema$Topic>(
-      async (pageToken) => {
-        const { data } = await classroom.courses.topics.list({
-          courseId,
-          pageSize: 100,
-          pageToken,
-        });
-        return {
-          items: data.topic ?? [],
-          nextPageToken: data.nextPageToken ?? undefined,
-        };
-      }
-    );
-
-    const courseWork = options.importCoursework
-      ? await paginate<classroom_v1.Schema$CourseWork>(async (pageToken) => {
-          const { data } = await classroom.courses.courseWork.list({
-            courseId,
-            pageSize: 100,
-            pageToken,
-          });
-          return {
-            items: data.courseWork ?? [],
-            nextPageToken: data.nextPageToken ?? undefined,
-          };
-        })
-      : [];
-
-    const announcements = options.importAnnouncements
-      ? await paginate<classroom_v1.Schema$Announcement>(async (pageToken) => {
-          const { data } = await classroom.courses.announcements.list({
-            courseId,
-            pageSize: 100,
-            pageToken,
-          });
-          return {
-            items: data.announcements ?? [],
-            nextPageToken: data.nextPageToken ?? undefined,
-          };
-        })
-      : [];
-
-    // --- Map users (upsert by email) ---
-    // googleUserId -> Qlass user id, for submission ownership lookups.
-    const userByGoogleId = new Map<string, string>();
-
-    const upsertRosterUser = async (
-      profile: classroom_v1.Schema$UserProfile | undefined,
-      googleUserId: string | undefined,
-      role: SystemRole
-    ): Promise<string | null> => {
-      const email = profile?.emailAddress?.toLowerCase();
-      if (!email) return null;
-      const name = profile?.name?.fullName ?? null;
-      const image = profile?.photoUrl ?? null;
-      const user = await prisma.user.upsert({
-        where: { email },
-        // Only set systemRole on create — never downgrade an existing account.
-        create: { email, name, image, systemRole: role, googleUserId },
-        update: { name, image, googleUserId },
-        select: { id: true },
+  courseIds: string[],
+  options: ImportOptions,
+  source: ClassroomSource
+): Promise<CoursePreview[]> {
+  const previews: CoursePreview[] = [];
+  for (const courseId of courseIds) {
+    try {
+      const plan = await buildPlan(userId, await source.snapshot(courseId, options), options);
+      previews.push({
+        courseId,
+        name: plan.snapshot.name,
+        section: plan.snapshot.section,
+        action: plan.blocked ? "blocked" : plan.classId ? "update" : "create",
+        classId: plan.blocked ? null : plan.classId,
+        counts: plan.blocked ? emptyImportCounts() : plan.counts,
+        warnings: plan.blocked ? [] : plan.warnings,
+        reason: plan.blocked,
+        token: plan.blocked ? null : plan.token,
       });
-      if (googleUserId) userByGoogleId.set(googleUserId, user.id);
-      return user.id;
-    };
-
-    const teacherUserIds: string[] = [];
-    for (const t of teachers) {
-      const id = await upsertRosterUser(
-        t.profile ?? undefined,
-        t.userId ?? undefined,
-        // The course role is independent. System staff access requires an admin.
-        SystemRole.STUDENT
-      );
-      if (id) {
-        teacherUserIds.push(id);
-        counts.teachers++;
-      }
+    } catch (error) {
+      if (error instanceof GoogleNotConnectedError) throw error;
+      previews.push({
+        courseId,
+        name: "",
+        section: null,
+        action: "unreadable",
+        classId: null,
+        counts: emptyImportCounts(),
+        warnings: [],
+        reason: describeFailure(error),
+        token: null,
+      });
     }
-    const studentUserIds: string[] = [];
-    for (const s of students) {
-      const id = await upsertRosterUser(
-        s.profile ?? undefined,
-        s.userId ?? undefined,
-        SystemRole.STUDENT
-      );
-      if (id) {
-        studentUserIds.push(id);
-        counts.students++;
-      }
-    }
+  }
+  return previews;
+}
 
-    // --- Class (find by googleCourseId, else create) ---
-    const existing = await prisma.class.findUnique({
-      where: { googleCourseId: courseId },
+// ---------------------------------------------------------------------------
+// Writing one course
+// ---------------------------------------------------------------------------
+
+type ItemRef = { kind: ItemKind; googleId: string; parentId?: string; label: string };
+type Written = "created" | "updated" | "skipped";
+
+const refKey = (ref: Pick<ItemRef, "kind" | "googleId" | "parentId">) =>
+  `${ref.kind}|${ref.parentId ?? ""}|${ref.googleId}`;
+const quoted = (title: string) => `“${title.length > 100 ? title.slice(0, 99) + "…" : title}”`;
+
+/** Counts outcomes and saves the ones worth keeping: files and failures. */
+class Recorder {
+  readonly counts: ImportCounts = emptyImportCounts();
+  failures = 0;
+  private skippedFiles: Prisma.ClassroomImportItemCreateManyInput[] = [];
+
+  constructor(
+    private readonly courseRowId: string,
+    /** Null for a full import; otherwise the only items a retry may touch. */
+    private readonly scope: Set<string> | null,
+    readonly beat: () => Promise<void>
+  ) {}
+
+  inScope(...refs: ItemRef[]): boolean {
+    return !this.scope || refs.some((ref) => this.scope!.has(refKey(ref)));
+  }
+
+  count(kind: CountKind, outcome: Written) {
+    this.counts[kind][outcome] += 1;
+  }
+
+  async save(ref: ItemRef, outcome: ItemOutcome, reason: string | null = null) {
+    const key = { courseId: this.courseRowId, kind: ref.kind, parentId: ref.parentId ?? "", googleId: ref.googleId };
+    // A re-run skips every file it already has, so those are saved in one go.
+    if (outcome === "SKIPPED" && !this.scope) {
+      this.skippedFiles.push({ ...key, label: ref.label, outcome, reason });
+      return;
+    }
+    await prisma.classroomImportItem.upsert({
+      where: { courseId_kind_parentId_googleId: key },
+      create: { ...key, label: ref.label, outcome, reason },
+      update: { outcome, reason },
+    });
+  }
+
+  async fail(ref: ItemRef, kind: CountKind, reason: string) {
+    this.failures += 1;
+    this.counts[kind].failed += 1;
+    await this.save(ref, "FAILED", reason);
+  }
+
+  /** Mark a retried item as done. Full imports only log files and failures. */
+  async resolve(ref: ItemRef) {
+    if (this.scope?.has(refKey(ref))) await this.save(ref, "CREATED");
+  }
+
+  /** Run one item. A failure is recorded and does not stop the course. */
+  async attempt<T>(ref: ItemRef, kind: CountKind, work: () => Promise<T>): Promise<T | null> {
+    await this.beat();
+    try {
+      const result = await work();
+      await this.resolve(ref);
+      return result;
+    } catch (error) {
+      await this.fail(ref, kind, describeFailure(error));
+      return null;
+    }
+  }
+
+  async finish() {
+    if (this.skippedFiles.length) {
+      await prisma.classroomImportItem.createMany({ data: this.skippedFiles, skipDuplicates: true });
+    }
+    if (this.scope) {
+      await prisma.classroomImportItem.updateMany({
+        where: { courseId: this.courseRowId, outcome: "PENDING" },
+        data: { outcome: "SKIPPED", reason: SETTLED_REASON },
+      });
+    }
+  }
+}
+
+/** The class, its owner and its topics land together or not at all. */
+async function writeClass(userId: string, plan: CoursePlan, recorder: Recorder): Promise<string> {
+  const { snapshot } = plan;
+  const joinCode = await generateUniqueJoinCode(
+    async (code) => (await prisma.class.findUnique({ where: { joinCode: code } })) !== null
+  );
+  const topics = snapshot.topics.map((topic, order) => ({ name: topic.name, order, googleTopicId: topic.id }));
+  let classId = plan.classId;
+  if (classId) {
+    await prisma.assignmentCategory.createMany({
+      data: topics.map((topic) => ({ ...topic, classId: classId! })),
+      skipDuplicates: true,
+    });
+  } else {
+    const created = await prisma.class.create({
+      data: {
+        name: snapshot.name,
+        section: snapshot.section,
+        description: snapshot.description,
+        joinCode,
+        ownerId: userId,
+        googleCourseId: snapshot.id,
+        memberships: { create: { userId, role: ClassRole.OWNER } },
+        categories: { createMany: { data: topics } },
+      },
       select: { id: true },
     });
-    const wasUpdate = existing !== null;
+    classId = created.id;
+  }
+  for (const topic of plan.topics) recorder.count("topics", topic.action === "create" ? "created" : "skipped");
+  return classId;
+}
 
-    let classId: string;
-    if (existing) {
-      const updated = await prisma.class.update({
-        where: { id: existing.id },
-        data: {
-          name: course.name ?? "Imported course",
-          section: course.section ?? null,
-          description: course.descriptionHeading ?? course.description ?? null,
-        },
-        select: { id: true },
-      });
-      classId = updated.id;
-    } else {
-      const joinCode = await generateUniqueJoinCode(
-        async (code) =>
-          (await prisma.class.findUnique({ where: { joinCode: code } })) !==
-          null
-      );
-      const created = await prisma.class.create({
-        data: {
-          name: course.name ?? "Imported course",
-          section: course.section ?? null,
-          description: course.descriptionHeading ?? course.description ?? null,
-          joinCode,
-          ownerId: userId,
-          googleCourseId: courseId,
-        },
-        select: { id: true },
-      });
-      classId = created.id;
-    }
-    const className = course.name ?? "Imported course";
-
-    // --- Memberships (importer = OWNER) ---
-    const upsertMembership = async (memberId: string, role: ClassRole) => {
-      await prisma.classMembership.upsert({
-        where: { classId_userId: { classId, userId: memberId } },
-        // Don't demote the owner if they also appear in the teacher roster.
-        create: { classId, userId: memberId, role },
-        update:
-          role === ClassRole.OWNER || memberId === userId ? {} : { role },
-      });
+async function writePeople(classId: string, plan: CoursePlan, recorder: Recorder) {
+  for (const { person, action } of plan.people) {
+    const kind = person.role === "TEACHER" ? "teachers" : "students";
+    const ref: ItemRef = {
+      kind: "PERSON",
+      // Never an email address: the log holds no student details.
+      googleId: person.googleUserId ?? hashOf(person.email),
+      label: person.role === "TEACHER" ? "A teacher on the roster" : "A student on the roster",
     };
-    await upsertMembership(userId, ClassRole.OWNER);
-    for (const id of teacherUserIds) {
-      if (id !== userId) await upsertMembership(id, ClassRole.TEACHER);
+    if (!recorder.inScope(ref)) continue;
+    if (action === "skip") {
+      recorder.count(kind, "skipped");
+      continue;
     }
-    for (const id of studentUserIds) {
-      if (id !== userId) await upsertMembership(id, ClassRole.STUDENT);
-    }
-
-    // --- Topics -> AssignmentCategory ---
-    const categoryByTopicId = new Map<string, string>();
-    let order = 0;
-    for (const topic of topics) {
-      if (!topic.topicId) continue;
-      const cat = await prisma.assignmentCategory.upsert({
-        where: {
-          classId_googleTopicId: { classId, googleTopicId: topic.topicId },
-        },
-        create: {
-          classId,
-          name: topic.name ?? "Topic",
-          order: order++,
-          googleTopicId: topic.topicId,
-        },
-        update: { name: topic.name ?? "Topic" },
-        select: { id: true },
-      });
-      categoryByTopicId.set(topic.topicId, cat.id);
-      counts.categories++;
-    }
-
-    const drive = options.importAttachments
-      ? await getDriveClient(userId)
-      : null;
-
-    const importMaterials = async (
-      materials: classroom_v1.Schema$Material[] | undefined,
-      link: { postId?: string; submissionId?: string }
-    ) => {
-      if (!drive || !materials) return;
-      for (const m of materials) {
-        const fileId = m.driveFile?.driveFile?.id;
-        if (!fileId) continue; // links/youtube/forms handled on the Post columns
-        try {
-          await importDriveAttachment(
-            drive,
-            userId,
-            fileId,
-            m.driveFile?.driveFile?.title ?? "attachment",
-            link,
-            m.driveFile?.driveFile?.id ?? null
-          );
-          counts.attachments++;
-        } catch {
-          counts.attachmentErrors++;
+    const added = await recorder.attempt(ref, kind, () =>
+      prisma.$transaction(async (tx) => {
+        const { googleUserId, email, name, image } = person;
+        const select = { id: true, googleUserId: true } as const;
+        const known =
+          (googleUserId && (await tx.user.findUnique({ where: { googleUserId }, select }))) ||
+          (email && (await tx.user.findUnique({ where: { email }, select }))) ||
+          null;
+        // An existing account keeps its name, picture and system role. New
+        // accounts are always students: staff access needs an admin.
+        const user =
+          known ??
+          (await tx.user.create({
+            data: { email: email!, name, image, googleUserId, systemRole: SystemRole.STUDENT },
+            select,
+          }));
+        if (googleUserId && !user.googleUserId) {
+          await tx.user.update({ where: { id: user.id }, data: { googleUserId } });
         }
-      }
-    };
+        // An existing membership keeps its role.
+        const { count } = await tx.classMembership.createMany({
+          data: [{ classId, userId: user.id, role: person.role === "TEACHER" ? ClassRole.TEACHER : ClassRole.STUDENT }],
+          skipDuplicates: true,
+        });
+        return count > 0;
+      })
+    );
+    if (added !== null) recorder.count(kind, added ? "created" : "skipped");
+  }
+}
 
-    // Student submission attachments use Schema$Attachment, where driveFile is
-    // the file directly (not nested under .driveFile like Material).
-    const importSubmissionAttachments = async (
-      attachments: classroom_v1.Schema$Attachment[] | undefined,
-      submissionId: string
-    ) => {
-      if (!drive || !attachments) return;
-      for (const a of attachments) {
-        const fileId = a.driveFile?.id;
-        if (!fileId) continue;
-        try {
-          await importDriveAttachment(
-            drive,
-            userId,
-            fileId,
-            a.driveFile?.title ?? "attachment",
-            { submissionId },
-            fileId
-          );
-          counts.attachments++;
-        } catch {
-          counts.attachmentErrors++;
-        }
-      }
-    };
+type FileTarget = { postId: string } | { submissionId: string };
 
-    // First non-drive material link/video, surfaced on the Post itself.
-    const firstLink = (materials?: classroom_v1.Schema$Material[]) => {
-      let linkUrl: string | null = null;
-      let youtubeUrl: string | null = null;
-      for (const m of materials ?? []) {
-        if (!youtubeUrl && m.youtubeVideo?.alternateLink)
-          youtubeUrl = m.youtubeVideo.alternateLink;
-        if (!linkUrl && m.link?.url) linkUrl = m.link.url;
-        if (!linkUrl && m.form?.formUrl) linkUrl = m.form.formUrl;
+/** Copy one Drive file. Returns false when it turned out not to be needed. */
+async function writeFile(
+  userId: string,
+  source: ClassroomSource,
+  planned: PlannedFile,
+  target: FileTarget
+): Promise<string | null> {
+  const { file } = planned;
+  const importKey = "postId" in target ? `post:${target.postId}:${file.id}` : `submission:${target.submissionId}:${file.id}`;
+  const where = { ...target, driveFileId: file.id };
+  // Checked again before the download: another import may have added it.
+  if (await prisma.attachment.findFirst({ where, select: { id: true } })) return "Already in Qlass.";
+  const { fileName: rawName, mimeType, buffer } = await source.download(file);
+  // Drive names are free text and may hold slashes or "..".
+  const fileName = sanitizeUploadFileName(rawName) ?? "attachment";
+  const storageKey = `uploads/${randomUUID()}/${fileName}`;
+  try {
+    await putObject(storageKey, buffer, mimeType);
+  } catch {
+    throw new ImportFailure("Qlass could not store this file. Try again.");
+  }
+  try {
+    return await prisma.$transaction(async (tx) => {
+      if ("postId" in target) {
+        // Only while hidden. Moving updatedAt also means a teacher who has the
+        // draft open must look again before releasing it.
+        const { count } = await tx.post.updateMany({
+          where: { id: target.postId, status: PostStatus.DRAFT },
+          data: { updatedAt: new Date() },
+        });
+        if (!count) return RELEASED_FILE_REASON;
       }
-      return { linkUrl, youtubeUrl };
-    };
-
-    // --- CourseWork -> Post(ASSIGNMENT) + Assignment ---
-    // googleCourseWorkId -> { postId, assignmentId, maxPoints }
-    const workMap = new Map<
-      string,
-      { postId: string; assignmentId: string; maxPoints: number | null }
-    >();
-    for (const work of courseWork) {
-      if (!work.id) continue;
-      const { linkUrl, youtubeUrl } = firstLink(work.materials ?? undefined);
-      const categoryId = work.topicId
-        ? categoryByTopicId.get(work.topicId) ?? null
-        : null;
-      const post = await prisma.post.upsert({
-        where: { googleCourseWorkId: work.id },
-        create: {
-          classId,
-          authorId: userId,
-          type: PostType.ASSIGNMENT,
-          status: toPostStatus(work.state),
-          title: work.title ?? "Untitled assignment",
-          content: work.description ?? null,
-          categoryId,
-          dueDate: toDueDate(work.dueDate, work.dueTime),
-          points: work.maxPoints ?? null,
-          linkUrl,
-          youtubeUrl,
-          publishedAt:
-            work.state === "PUBLISHED"
-              ? work.creationTime
-                ? new Date(work.creationTime)
-                : new Date()
-              : null,
-          googleCourseWorkId: work.id,
-          assignment: { create: { instructions: work.description ?? null } },
+      await tx.attachment.create({
+        data: {
+          ...target,
+          fileName,
+          mimeType,
+          size: buffer.length,
+          storageKey,
+          uploaderId: userId,
+          driveFileId: file.id,
+          googleMaterialId: file.id,
+          importKey,
         },
-        update: {
-          title: work.title ?? "Untitled assignment",
-          content: work.description ?? null,
-          categoryId,
-          dueDate: toDueDate(work.dueDate, work.dueTime),
-          points: work.maxPoints ?? null,
-          status: toPostStatus(work.state),
-        },
-        select: { id: true, assignment: { select: { id: true } } },
       });
-      let assignmentId = post.assignment?.id;
-      if (!assignmentId) {
-        const a = await prisma.assignment.create({
-          data: { postId: post.id, instructions: work.description ?? null },
+      return null;
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) return "Already in Qlass.";
+    throw error;
+  }
+}
+
+async function writeFiles(
+  userId: string,
+  source: ClassroomSource,
+  recorder: Recorder,
+  files: PlannedFile[],
+  target: FileTarget,
+  parents: ItemRef[],
+  label: (file: PlannedFile) => string
+) {
+  const [parent] = parents;
+  for (const planned of files) {
+    const ref: ItemRef = {
+      kind: "ATTACHMENT",
+      googleId: planned.file.id,
+      parentId: `${parent.kind}:${parent.googleId}`,
+      label: label(planned),
+    };
+    if (!recorder.inScope(ref, ...parents)) continue;
+    if (planned.action === "skip") {
+      recorder.count("attachments", "skipped");
+      await recorder.save(ref, "SKIPPED", planned.reason);
+      continue;
+    }
+    await recorder.beat();
+    try {
+      const skipped = await writeFile(userId, source, planned, target);
+      recorder.count("attachments", skipped ? "skipped" : "created");
+      await recorder.save(ref, skipped ? "SKIPPED" : "CREATED", skipped);
+    } catch (error) {
+      await recorder.fail(ref, "attachments", describeFailure(error));
+    }
+  }
+}
+
+async function categoryIds(classId: string): Promise<Map<string | null, string>> {
+  const rows = await prisma.assignmentCategory.findMany({
+    where: { classId, googleTopicId: { not: null } },
+    select: { id: true, googleTopicId: true },
+  });
+  return new Map(rows.map((row) => [row.googleTopicId, row.id]));
+}
+
+async function writeWork(
+  userId: string,
+  classId: string,
+  categories: Map<string | null, string>,
+  { work, action, postId }: PlannedWork
+): Promise<{ postId: string; assignmentId: string; written: Written }> {
+  const fields = {
+    title: work.title,
+    content: work.description,
+    categoryId: categories.get(work.topicId) ?? null,
+    dueDate: work.dueDate ? new Date(work.dueDate) : null,
+    points: work.points,
+    linkUrl: work.linkUrl,
+    youtubeUrl: work.youtubeUrl,
+  };
+  const assignment = { instructions: work.description };
+  if (!postId) {
+    const post = await prisma.post.create({
+      data: {
+        ...fields,
+        classId,
+        authorId: userId,
+        type: PostType.ASSIGNMENT,
+        status: PostStatus.DRAFT,
+        googleCourseWorkId: work.id,
+        ...(work.createdAt ? { createdAt: new Date(work.createdAt) } : {}),
+        assignment: { create: assignment },
+      },
+      select: { id: true, assignment: { select: { id: true } } },
+    });
+    return { postId: post.id, assignmentId: post.assignment!.id, written: "created" };
+  }
+  return prisma.$transaction(async (tx) => {
+    let written: Written = "skipped";
+    if (action === "update") {
+      const { count } = await tx.post.updateMany({
+        where: { id: postId, classId, status: PostStatus.DRAFT },
+        data: fields,
+      });
+      if (count) written = "updated";
+    }
+    const saved = await tx.assignment.upsert({
+      where: { postId },
+      create: { postId, ...assignment },
+      update: written === "updated" ? assignment : {},
+      select: { id: true },
+    });
+    return { postId, assignmentId: saved.id, written };
+  });
+}
+
+async function writeSubmission(
+  userId: string,
+  classId: string,
+  assignmentId: string,
+  maxPoints: number | null,
+  { submission }: PlannedSubmission,
+  importGrades: boolean
+) {
+  return withSubmissionTransaction(async (tx) => {
+    const student = await tx.user.findUnique({
+      where: { googleUserId: submission.googleUserId },
+      select: { id: true, memberships: { where: { classId, role: ClassRole.STUDENT }, select: { id: true } } },
+    });
+    if (!student?.memberships.length) throw new ImportFailure("The student is not in this class. Import the roster first.");
+    const key = { assignmentId_studentId: { assignmentId, studentId: student.id } };
+    const existing = await tx.submission.findUnique({
+      where: key,
+      select: {
+        id: true,
+        status: true,
+        turnedInAt: true,
+        textResponse: true,
+        linkUrl: true,
+        googleSubmissionId: true,
+        grade: { select: { id: true } },
+      },
+    });
+    const decision = decideSubmission(existing, submission, importGrades);
+    const fields = {
+      status: decision.status,
+      turnedInAt: submission.turnedInAt ? new Date(submission.turnedInAt) : null,
+    };
+    let submissionId = existing?.id;
+    if (decision.action === "create") {
+      const created = await tx.submission.create({
+        data: { ...key.assignmentId_studentId, ...fields, googleSubmissionId: submission.id },
+        select: { id: true },
+      });
+      submissionId = created.id;
+    } else if (decision.action === "update") {
+      await tx.submission.update({ where: { id: submissionId }, data: fields });
+    }
+    if (decision.gradeAction === "create") {
+      // Private until the teacher returns it, whatever Classroom's state was.
+      await tx.grade.create({
+        data: { submissionId: submissionId!, graderId: userId, points: decision.grade, maxPoints },
+      });
+    }
+    return {
+      submissionId: submissionId!,
+      action: decision.action,
+      gradeAction: decision.gradeAction,
+      local: existing !== null && existing.googleSubmissionId !== submission.id,
+    };
+  });
+}
+
+const PAST: Record<"create" | "update" | "skip", Written> = { create: "created", update: "updated", skip: "skipped" };
+
+async function executePlan(
+  userId: string,
+  plan: CoursePlan,
+  options: ImportOptions,
+  source: ClassroomSource,
+  recorder: Recorder,
+  classId: string
+) {
+  await writePeople(classId, plan, recorder);
+  const categories = await categoryIds(classId);
+
+  for (const planned of plan.work) {
+    const { work } = planned;
+    const title = quoted(work.title);
+    const workRef: ItemRef = { kind: "ASSIGNMENT", googleId: work.id, label: `Assignment ${title}` };
+    const listRef: ItemRef = { kind: "SUBMISSION_LIST", googleId: work.id, label: `Submissions for ${title}` };
+    let { postId, assignmentId } = planned;
+    if (recorder.inScope(workRef)) {
+      const saved = await recorder.attempt(workRef, "assignments", () => {
+        if (planned.conflict) throw new ImportFailure("Another class already uses this Classroom assignment.");
+        return writeWork(userId, classId, categories, planned);
+      });
+      if (!saved) continue;
+      ({ postId, assignmentId } = saved);
+      recorder.count("assignments", saved.written);
+    }
+    if (!postId || !assignmentId) continue;
+    await writeFiles(userId, source, recorder, planned.files, { postId }, [workRef], (f) => `${quoted(f.file.name)} on ${title}`);
+
+    if (recorder.inScope(listRef, workRef)) {
+      if (work.submissionsError) await recorder.fail(listRef, "submissions", work.submissionsError);
+      else await recorder.resolve(listRef);
+    }
+    for (const item of planned.submissions) {
+      const subRef: ItemRef = {
+        kind: "SUBMISSION",
+        googleId: item.submission.id,
+        parentId: work.id,
+        label: `A student's work for ${title}`,
+      };
+      let submissionId = item.submissionId;
+      let files = item.files;
+      if (recorder.inScope(subRef, listRef, workRef)) {
+        const targetId = assignmentId;
+        const saved = await recorder.attempt(subRef, "submissions", () =>
+          writeSubmission(userId, classId, targetId, work.points, item, options.importGrades)
+        );
+        if (!saved) continue;
+        submissionId = saved.submissionId;
+        recorder.count("submissions", PAST[saved.action]);
+        if (saved.gradeAction) recorder.count("grades", PAST[saved.gradeAction]);
+        // The student handed something in here since the plan was made.
+        if (saved.local) files = files.map((f) => ({ ...f, action: "skip" }));
+      }
+      if (!submissionId) continue;
+      await writeFiles(userId, source, recorder, files, { submissionId }, [subRef, listRef, workRef], () => `A student's file for ${title}`);
+    }
+  }
+
+  for (const planned of plan.announcements) {
+    const { announcement } = planned;
+    const title = announcementTitle(announcement.text);
+    const ref: ItemRef = {
+      kind: "ANNOUNCEMENT",
+      googleId: announcement.id,
+      label: `Announcement ${quoted(title)}`,
+    };
+    let { postId } = planned;
+    if (recorder.inScope(ref)) {
+      const saved = await recorder.attempt(ref, "announcements", async () => {
+        if (planned.conflict) throw new ImportFailure("Another class already uses this Classroom announcement.");
+        const fields = {
+          title,
+          content: announcement.text,
+          linkUrl: announcement.linkUrl,
+          youtubeUrl: announcement.youtubeUrl,
+        };
+        if (postId) {
+          if (planned.action !== "update") return { id: postId, written: "skipped" as Written };
+          const { count } = await prisma.post.updateMany({
+            where: { id: postId, classId, status: PostStatus.DRAFT },
+            data: fields,
+          });
+          return { id: postId, written: (count ? "updated" : "skipped") as Written };
+        }
+        const post = await prisma.post.create({
+          data: {
+            ...fields,
+            classId,
+            authorId: userId,
+            type: PostType.ANNOUNCEMENT,
+            status: PostStatus.DRAFT,
+            googleAnnouncementId: announcement.id,
+            ...(announcement.createdAt ? { createdAt: new Date(announcement.createdAt) } : {}),
+          },
           select: { id: true },
         });
-        assignmentId = a.id;
-      }
-      workMap.set(work.id, {
-        postId: post.id,
-        assignmentId,
-        maxPoints: work.maxPoints ?? null,
+        return { id: post.id, written: "created" as Written };
       });
-      counts.assignments++;
-      await importMaterials(work.materials ?? undefined, { postId: post.id });
+      if (!saved) continue;
+      postId = saved.id;
+      recorder.count("announcements", saved.written);
     }
-
-    // --- Announcements -> Post(ANNOUNCEMENT) ---
-    for (const ann of announcements) {
-      if (!ann.id) continue;
-      const text = ann.text ?? "";
-      const title =
-        text.trim().slice(0, 80) || "Announcement";
-      const { linkUrl, youtubeUrl } = firstLink(ann.materials ?? undefined);
-      const post = await prisma.post.upsert({
-        where: { googleAnnouncementId: ann.id },
-        create: {
-          classId,
-          authorId: userId,
-          type: PostType.ANNOUNCEMENT,
-          status: toPostStatus(ann.state),
-          title,
-          content: text,
-          linkUrl,
-          youtubeUrl,
-          publishedAt: ann.creationTime ? new Date(ann.creationTime) : new Date(),
-          googleAnnouncementId: ann.id,
-        },
-        update: { title, content: text, status: toPostStatus(ann.state) },
-        select: { id: true },
-      });
-      counts.announcements++;
-      await importMaterials(ann.materials ?? undefined, { postId: post.id });
-    }
-
-    // --- Submissions + Grades ---
-    if (options.importSubmissions) {
-      for (const [googleWorkId, mapped] of Array.from(workMap.entries())) {
-        const submissions =
-          await paginate<classroom_v1.Schema$StudentSubmission>(
-            async (pageToken) => {
-              const { data } =
-                await classroom.courses.courseWork.studentSubmissions.list({
-                  courseId,
-                  courseWorkId: googleWorkId,
-                  pageSize: 100,
-                  pageToken,
-                });
-              return {
-                items: data.studentSubmissions ?? [],
-                nextPageToken: data.nextPageToken ?? undefined,
-              };
-            }
-          );
-        for (const sub of submissions) {
-          if (!sub.id || !sub.userId) continue;
-          const studentId = userByGoogleId.get(sub.userId);
-          if (!studentId) continue; // student not in imported roster
-          const grade = sub.assignedGrade ?? sub.draftGrade ?? null;
-          const hasGrade = options.importGrades && grade != null;
-          const status = toSubmissionStatus(sub.state, hasGrade);
-          const turnedInAt =
-            sub.state === "TURNED_IN" || sub.state === "RETURNED"
-              ? sub.updateTime
-                ? new Date(sub.updateTime)
-                : null
-              : null;
-          const submission = await prisma.submission.upsert({
-            where: {
-              assignmentId_studentId: {
-                assignmentId: mapped.assignmentId,
-                studentId,
-              },
-            },
-            create: {
-              assignmentId: mapped.assignmentId,
-              studentId,
-              status,
-              turnedInAt,
-              googleSubmissionId: sub.id,
-            },
-            update: { status, turnedInAt, googleSubmissionId: sub.id },
-            select: { id: true },
-          });
-          counts.submissions++;
-
-          if (hasGrade) {
-            const released = sub.state === "RETURNED" && sub.assignedGrade != null
-              ? {
-                  returnedAt: sub.updateTime ? new Date(sub.updateTime) : new Date(),
-                  returnedSnapshot: { points: sub.assignedGrade, maxPoints: mapped.maxPoints, feedback: null },
-                }
-              : {};
-            await prisma.grade.upsert({
-              where: { submissionId: submission.id },
-              create: {
-                submissionId: submission.id,
-                graderId: userId,
-                points: grade,
-                maxPoints: mapped.maxPoints,
-                ...released,
-              },
-              update: {
-                points: grade,
-                maxPoints: mapped.maxPoints,
-                ...released,
-              },
-            });
-            counts.grades++;
-          }
-
-          // Student-submitted Drive attachments.
-          if (options.importAttachments) {
-            await importSubmissionAttachments(
-              sub.assignmentSubmission?.attachments ?? undefined,
-              submission.id
-            );
-          }
-        }
-      }
-    }
-
-    return {
-      courseId,
-      status: wasUpdate ? "updated" : "imported",
-      classId,
-      className,
-      counts,
-    };
-  } catch (e) {
-    return {
-      courseId,
-      status: "failed",
-      error: e instanceof Error ? e.message : "Unknown error",
-      counts,
-    };
+    if (!postId) continue;
+    await writeFiles(userId, source, recorder, planned.files, { postId }, [ref], (f) => `${quoted(f.file.name)} on ${quoted(title)}`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Runs
+// ---------------------------------------------------------------------------
+
+function runStatus(courses: { status: string }[]): RunStatus {
+  if (courses.every((c) => c.status === "DONE")) return "DONE";
+  return courses.some((c) => c.status === "DONE" || c.status === "PARTIAL") ? "PARTIAL" : "FAILED";
+}
+
+async function finishRun(runId: string) {
+  const courses = await prisma.classroomImportCourse.findMany({ where: { runId }, select: { status: true } });
+  await prisma.classroomImportRun.updateMany({
+    where: { id: runId, status: "RUNNING" },
+    data: { status: runStatus(courses), finishedAt: new Date() },
+  });
+}
+
+/** Settle runs whose process stopped, so their courses unlock and can be retried. */
+export async function settleInterruptedRuns(now = Date.now()) {
+  const runs = await prisma.classroomImportRun.findMany({
+    where: { status: "RUNNING", heartbeatAt: { lt: new Date(now - INTERRUPTED_AFTER_MS) } },
+    select: { id: true },
+  });
+  for (const { id: runId } of runs) {
+    const open = { runId, status: { in: ["PENDING", "RUNNING"] } };
+    await prisma.$transaction([
+      prisma.classroomImportItem.updateMany({
+        where: { outcome: "PENDING", course: open },
+        data: { outcome: "FAILED", reason: INTERRUPTED_REASON },
+      }),
+      prisma.classroomImportCourse.updateMany({
+        where: open,
+        data: { status: "FAILED", reason: INTERRUPTED_REASON, activeKey: null },
+      }),
+    ]);
+    await finishRun(runId);
+  }
+}
+
+type CourseRow = {
+  id: string;
+  googleCourseId: string;
+  itemsOnly: boolean;
+  items: { kind: string; parentId: string; googleId: string }[];
+};
+
+type Outcome = { status: CourseStatus; reason?: string; classId?: string; name?: string; counts?: ImportCounts };
+
+async function importCourse(
+  userId: string,
+  row: CourseRow,
+  options: ImportOptions,
+  source: ClassroomSource,
+  expectedToken: string | null,
+  beat: () => Promise<void>,
+  setClass: (classId: string) => Promise<unknown>
+): Promise<Outcome> {
+  const plan = await buildPlan(userId, await source.snapshot(row.googleCourseId, options), options);
+  const name = plan.snapshot.name;
+  if (plan.blocked) return { status: "BLOCKED", reason: plan.blocked };
+  if (expectedToken !== null && plan.token !== expectedToken) return { status: "STALE", reason: STALE_REASON };
+  if (row.itemsOnly && !plan.classId) return { status: "BLOCKED", reason: CLASS_GONE_REASON };
+
+  const scope = row.itemsOnly
+    ? new Set(row.items.map((item) => refKey({ ...item, kind: item.kind as ItemKind })))
+    : null;
+  const recorder = new Recorder(row.id, scope, beat);
+  let classId: string;
+  try {
+    classId = row.itemsOnly ? plan.classId! : await writeClass(userId, plan, recorder);
+  } catch (error) {
+    // Someone else imported this course a moment ago. Nothing was written.
+    if (isUniqueViolation(error)) return { status: "STALE", reason: STALE_REASON };
+    throw error;
+  }
+  await setClass(classId);
+  await executePlan(userId, plan, options, source, recorder, classId);
+  await recorder.finish();
+  return { status: recorder.failures ? "PARTIAL" : "DONE", classId, name, counts: recorder.counts };
+}
+
+async function processRun(
+  userId: string,
+  runId: string,
+  options: ImportOptions,
+  source: ClassroomSource,
+  tokens: Map<string, string> | null
+) {
+  const rows = await prisma.classroomImportCourse.findMany({
+    where: { runId },
+    orderBy: { position: "asc" },
+    select: {
+      id: true,
+      googleCourseId: true,
+      itemsOnly: true,
+      items: { select: { kind: true, parentId: true, googleId: true } },
+    },
+  });
+  let lastBeat = 0;
+  const beat = async () => {
+    if (Date.now() - lastBeat < HEARTBEAT_MS) return;
+    lastBeat = Date.now();
+    const { count } = await prisma.classroomImportRun.updateMany({
+      where: { id: runId, status: "RUNNING" },
+      data: { heartbeatAt: new Date() },
+    });
+    if (!count) throw new RunSuperseded();
+  };
+
+  for (const row of rows) {
+    let outcome: Outcome;
+    try {
+      await beat();
+      const { count } = await prisma.classroomImportCourse.updateMany({
+        where: { id: row.id, status: "PENDING" },
+        data: { status: "RUNNING", activeKey: row.googleCourseId },
+      });
+      if (!count) continue;
+      outcome = await importCourse(userId, row, options, source, tokens?.get(row.googleCourseId) ?? null, beat, (classId) =>
+        prisma.classroomImportCourse.update({ where: { id: row.id }, data: { classId } })
+      );
+    } catch (error) {
+      if (error instanceof RunSuperseded) return;
+      const busy = isUniqueViolation(error);
+      // A confirmed import that never started needs a fresh preview; a retry
+      // keeps its place and can simply be retried.
+      outcome = {
+        status: busy && tokens ? "STALE" : "FAILED",
+        reason: busy ? BUSY_REASON : describeFailure(error),
+      };
+    }
+    const { counts, ...fields } = outcome;
+    if (outcome.status === "FAILED" || outcome.status === "BLOCKED") {
+      await prisma.classroomImportItem.updateMany({
+        where: { courseId: row.id, outcome: "PENDING" },
+        data: { outcome: outcome.status === "BLOCKED" ? "SKIPPED" : "FAILED", reason: outcome.reason ?? SAVE_REASON },
+      });
+    }
+    await prisma.classroomImportCourse.updateMany({
+      where: { id: row.id, status: { in: ["PENDING", "RUNNING"] } },
+      data: { ...fields, ...(counts ? { counts } : {}), activeKey: null },
+    });
+  }
+  await finishRun(runId);
+}
+
+/** Import the previewed courses. Each is independent: one failure never stops the rest. */
+export async function startImport(
+  userId: string,
+  courses: { courseId: string; name: string; token: string }[],
+  options: ImportOptions,
+  source: ClassroomSource
+): Promise<ImportLog> {
+  await settleInterruptedRuns();
+  const run = await prisma.classroomImportRun.create({
+    data: {
+      ownerId: userId,
+      options,
+      courses: {
+        create: courses.map(({ courseId, name }, position) => ({ googleCourseId: courseId, name, position })),
+      },
+    },
+    select: { id: true },
+  });
+  await processRun(userId, run.id, options, source, new Map(courses.map((c) => [c.courseId, c.token])));
+  return getImportLog(userId, run.id);
+}
+
+const RETRYABLE = ["FAILED", "PARTIAL"];
+
+/**
+ * Retry what failed in one run, as a new run. Courses that failed outright are
+ * imported again; otherwise only the failed items are touched.
+ */
+export async function retryImport(userId: string, runId: string, source: ClassroomSource): Promise<ImportLog> {
+  await settleInterruptedRuns();
+  const run = await prisma.classroomImportRun.findFirst({
+    where: { id: runId, ownerId: userId },
+    include: {
+      courses: {
+        where: { status: { in: RETRYABLE }, retriedInRunId: null },
+        orderBy: { position: "asc" },
+        include: { items: { where: { outcome: "FAILED" } } },
+      },
+    },
+  });
+  if (!run) throw new ImportRequestError(404, "Import not found");
+  if (run.status === "RUNNING") throw new ImportRequestError(409, "This import is still running.");
+  const nothing = new ImportRequestError(409, "There is nothing left to retry in this import.");
+  if (!run.courses.length) throw nothing;
+  // Teaching access may have been removed since the first attempt.
+  for (const course of run.courses) {
+    if (course.classId && !(await requireTeacherInClass(userId, course.classId))) {
+      throw new ImportRequestError(409, "You no longer teach one of these classes.");
+    }
+  }
+
+  const options = importOptionsSchema.parse(run.options);
+  const retry = await prisma.$transaction(async (tx) => {
+    const created = await tx.classroomImportRun.create({
+      data: {
+        ownerId: userId,
+        options,
+        retryOfId: run.id,
+        courses: {
+          create: run.courses.map((course, position) => {
+            const itemsOnly = course.itemsOnly || course.status === "PARTIAL";
+            return {
+              googleCourseId: course.googleCourseId,
+              name: course.name,
+              classId: course.classId,
+              position,
+              itemsOnly,
+              items: {
+                create: itemsOnly
+                  ? course.items.map(({ kind, parentId, googleId, label }) => ({
+                      kind,
+                      parentId,
+                      googleId,
+                      label,
+                      outcome: "PENDING",
+                    }))
+                  : [],
+              },
+            };
+          }),
+        },
+      },
+      select: { id: true },
+    });
+    const claimed = await tx.classroomImportCourse.updateMany({
+      where: { id: { in: run.courses.map((c) => c.id) }, retriedInRunId: null },
+      data: { retriedInRunId: created.id },
+    });
+    if (claimed.count !== run.courses.length) throw nothing;
+    return created;
+  });
+  await processRun(userId, retry.id, options, source, null);
+  return getImportLog(userId, retry.id);
+}
+
+// ---------------------------------------------------------------------------
+// Log
+// ---------------------------------------------------------------------------
+
+const ITEMS_SHOWN = 200;
+
+function toSummary(run: {
+  id: string;
+  status: string;
+  retryOfId: string | null;
+  createdAt: Date;
+  finishedAt: Date | null;
+  courses: { status: string; retriedInRunId: string | null }[];
+}) {
+  return {
+    id: run.id,
+    status: run.status as RunStatus,
+    retryOfId: run.retryOfId,
+    createdAt: run.createdAt.toISOString(),
+    finishedAt: run.finishedAt?.toISOString() ?? null,
+    canRetry: run.status !== "RUNNING" && run.courses.some((c) => RETRYABLE.includes(c.status) && !c.retriedInRunId),
+  };
+}
+
+/** The caller's own recent imports, newest first. */
+export async function listImportLogs(userId: string): Promise<ImportLogSummary[]> {
+  await settleInterruptedRuns();
+  const runs = await prisma.classroomImportRun.findMany({
+    where: { ownerId: userId },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    include: { courses: { orderBy: { position: "asc" }, select: { name: true, status: true, retriedInRunId: true } } },
+  });
+  return runs.map((run) => ({
+    ...toSummary(run),
+    courses: run.courses.map((c) => ({ name: c.name, status: c.status as CourseStatus })),
+  }));
+}
+
+/** One of the caller's own imports. Anyone else's reads as not found. */
+export async function getImportLog(userId: string, runId: string): Promise<ImportLog> {
+  const run = await prisma.classroomImportRun.findFirst({
+    where: { id: runId, ownerId: userId },
+    include: {
+      courses: { orderBy: { position: "asc" }, include: { _count: { select: { items: true } } } },
+    },
+  });
+  if (!run) throw new ImportRequestError(404, "Import not found");
+  const courses = [];
+  for (const course of run.courses) {
+    const select = { id: true, kind: true, label: true, outcome: true, reason: true } as const;
+    const where = { courseId: course.id };
+    // Failures always come first and are never cut off by successes.
+    const failed = await prisma.classroomImportItem.findMany({
+      where: { ...where, outcome: "FAILED" },
+      orderBy: { id: "asc" },
+      take: ITEMS_SHOWN,
+      select,
+    });
+    const rest = await prisma.classroomImportItem.findMany({
+      where: { ...where, outcome: { not: "FAILED" } },
+      orderBy: { id: "asc" },
+      take: ITEMS_SHOWN - failed.length,
+      select,
+    });
+    const items = [...failed, ...rest] as ImportLogItem[];
+    courses.push({
+      id: course.id,
+      name: course.name,
+      classId: course.classId,
+      itemsOnly: course.itemsOnly,
+      status: course.status as CourseStatus,
+      counts: course.counts as ImportCounts | null,
+      reason: course.reason,
+      retried: course.retriedInRunId !== null,
+      items,
+      moreItems: course._count.items - items.length,
+    });
+  }
+  return { ...toSummary(run), courses };
 }
