@@ -1,15 +1,556 @@
-/* Studio. Currently identical to the default look.
+/* Studio: the class site's voice, on paper and ink.
  *
- * Every selector in this file must start with one of the two below. The "html"
- * prefix makes a theme outrank the defaults in tokens.css whatever the load order.
+ * Plain paper, warm ink, and one source of colour: the teacher's class covers, drawn
+ * as solid notebook covers with a bound spine. Familjen Grotesk for headings,
+ * Atkinson Hyperlegible Next for reading, Fragment Mono only for facts you look up
+ * (dates, points, IDs, codes).
  *
- * Light values also apply in dark mode until the dark block overrides them, so
- * anything set in the first block usually needs a partner in the second.
+ * Every selector starts with the theme scope. The "html" prefix makes a theme outrank
+ * the defaults in tokens.css whatever the load order.
  *
  * Tokens: src/styles/tokens.css. Rules: docs/design-explorations.md. */
 
+/* ---------- Light: ink on paper ---------- */
+
 html[data-theme="studio"] {
+  /* Ink. Warm neutrals with a trace of olive, so grey sits in the paper, not on it. */
+  --slate-50: 246, 245, 240;
+  --slate-100: 236, 234, 227;
+  --slate-200: 218, 215, 205;
+  --slate-300: 137, 134, 123; /* control edges, 3:1 on paper */
+  --slate-400: 107, 105, 96; /* placeholders, 4.5:1 on paper */
+  --slate-500: 93, 91, 83;
+  --slate-600: 74, 72, 66;
+  --slate-700: 56, 55, 50;
+  --slate-800: 41, 41, 37;
+  --slate-900: 27, 27, 24;
+  --slate-950: 16, 16, 14;
+
+  /* Teal, taken from screen-bright to bottled ink. */
+  --teal-50: 231, 241, 238;
+  --teal-100: 210, 230, 225;
+  --teal-200: 170, 210, 202;
+  --teal-300: 122, 184, 174;
+  --teal-400: 70, 155, 144;
+  --teal-500: 28, 136, 125;
+  --teal-600: 13, 118, 109;
+  --teal-700: 11, 98, 91;
+  --teal-800: 9, 77, 72;
+  --teal-900: 10, 60, 56;
+  --teal-950: 7, 40, 38;
+
+  /* Amber is manila: something is pending or not yet visible. Never destructive. */
+  --amber-50: 250, 242, 222;
+  --amber-100: 245, 231, 196;
+  --amber-200: 232, 206, 146;
+  --amber-300: 216, 180, 98;
+  --amber-400: 194, 149, 52;
+  --amber-500: 160, 113, 24;
+  --amber-600: 139, 91, 12;
+  --amber-700: 121, 74, 6;
+  --amber-800: 98, 59, 6;
+  --amber-900: 77, 47, 8;
+  --amber-950: 46, 28, 5;
+
+  /* Brick: errors and anything that destroys. */
+  --red-50: 251, 238, 234;
+  --red-100: 246, 220, 213;
+  --red-200: 236, 188, 177;
+  --red-300: 222, 146, 131;
+  --red-400: 199, 95, 77;
+  --red-500: 182, 66, 47;
+  --red-600: 164, 51, 34;
+  --red-700: 142, 40, 26;
+  --red-800: 115, 34, 24;
+  --red-900: 91, 30, 23;
+  --red-950: 56, 20, 16;
+
+  --background: 45 36% 95.5%;
+  --foreground: 60 6% 10%;
+  --muted: 44 26% 91%;
+
+  /* The teal glow and ochre wash were there to flatter a serif. Paper is enough. */
+  --page-image: none;
+  --grain-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.36 0 0 0 0 0.27 0 0 0 0 0.12 0 0 0 1.6 -0.72'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --grain-opacity: 0.13;
+
+  --font-body: var(--font-studio-body-ext), var(--font-studio-body), system-ui, sans-serif;
+  --font-display: var(--font-studio-display-ext), var(--font-studio-display-vietnamese),
+    var(--font-studio-display), system-ui, sans-serif;
+  --font-accent: var(--font-display);
+  --font-mono: var(--font-studio-mono-ext), var(--font-studio-mono), ui-monospace, monospace;
+
+  /* Cut paper: small corners, and smaller still on labels. Avatars stay round. */
+  --radius: 0.4375rem;
+  --radius-xs: 0.1875rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.625rem;
+
+  /* A sheet has an edge, not a glow. */
+  --shadow-soft: 0 1px 0 0 rgb(60 56 42 / 0.1);
+  --shadow-card: 0 1px 0 0 rgb(60 56 42 / 0.16), 0 3px 8px -4px rgb(60 56 42 / 0.12);
+  --shadow-lifted: 0 1px 0 0 rgb(60 56 42 / 0.2), 0 10px 20px -10px rgb(60 56 42 / 0.28);
+  --banner-text-shadow: 0 0 0 transparent;
+
+  --focus-ring: var(--teal-700);
+  --focus-ring-dark: var(--teal-700);
+  --selection-background: var(--teal-200);
+  --selection-foreground: var(--teal-950);
+  --scrollbar-thumb: rgb(var(--slate-300));
+  --brand-gradient: linear-gradient(rgb(var(--teal-700)), rgb(var(--teal-700)));
+
+  /* Theme-private. */
+  --studio-destructive: var(--red-600);
+  --studio-destructive-hover: var(--red-700);
+  --studio-cover-lightness: 0.5;
+
+  accent-color: rgb(var(--teal-700));
 }
 
+/* ---------- Dark: chalk on slate ----------
+ * Not the light theme inverted. Surfaces are a green-black slate, text is warm chalk,
+ * and sheets separate by tone and edge because shadows do not show. */
+
 html.dark[data-theme="studio"] {
+  --slate-50: 246, 244, 237;
+  --slate-100: 235, 232, 222;
+  --slate-200: 218, 216, 206;
+  --slate-300: 197, 198, 189;
+  --slate-400: 172, 177, 169;
+  --slate-500: 160, 166, 158;
+  --slate-600: 146, 154, 146; /* control hover edge */
+  --slate-700: 115, 125, 118; /* control edge, 3:1 on cards */
+  --slate-800: 46, 53, 49; /* quiet fill, dividers */
+  --slate-900: 31, 37, 34; /* cards, inputs */
+  --slate-950: 16, 19, 18;
+
+  --teal-50: 228, 242, 238;
+  --teal-100: 205, 230, 224;
+  --teal-200: 178, 219, 210;
+  --teal-300: 140, 205, 193;
+  --teal-400: 108, 188, 175;
+  --teal-500: 20, 122, 112; /* button hover, still under chalk-white */
+  --teal-600: 16, 112, 103;
+  --teal-700: 12, 98, 90;
+  --teal-900: 26, 74, 68;
+  --teal-950: 20, 53, 49;
+
+  --amber-200: 241, 220, 168;
+  --amber-300: 232, 200, 128;
+  --amber-400: 222, 183, 100;
+  --amber-900: 82, 62, 26;
+  --amber-950: 56, 44, 22;
+
+  --red-300: 243, 176, 163;
+  --red-400: 238, 152, 136;
+  --red-500: 214, 104, 85;
+  --red-950: 68, 31, 25;
+
+  --background: 156 9% 8.5%;
+  --foreground: 46 22% 90%;
+  --muted: 156 8% 12%;
+  --border-default: var(--slate-800);
+
+  --grain-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.9 0 0 0 0 0.9 0 0 0 0 0.82 0 0 0 0.9 -0.28'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --grain-opacity: 0.045;
+
+  --shadow-soft: 0 0 #0000;
+  --shadow-card: 0 1px 0 0 rgb(0 0 0 / 0.4);
+  --shadow-lifted: 0 1px 0 0 rgb(0 0 0 / 0.5), 0 10px 24px -10px rgb(0 0 0 / 0.7);
+
+  --focus-ring: var(--teal-300);
+  --focus-ring-dark: var(--teal-300);
+  --selection-background: var(--teal-900);
+  --selection-foreground: var(--teal-50);
+  --scrollbar-thumb: rgb(var(--slate-700));
+  --brand-gradient: linear-gradient(rgb(var(--teal-600)), rgb(var(--teal-600)));
+
+  --studio-destructive: 168, 58, 41;
+  --studio-destructive-hover: 184, 66, 47;
+  --studio-cover-lightness: 0.44;
+
+  accent-color: rgb(var(--teal-400));
+}
+
+/* ---------- Type ---------- */
+
+/* Atkinson reads best with room. Printed packets keep their own sizes. */
+html[data-theme="studio"] .text-sm:not([class*="sm:text-"], [class*="md:text-"], [class*="lg:text-"]):not(:where(.lesson-packet-sheet *)) {
+  font-size: 0.9375rem;
+}
+html[data-theme="studio"] .text-sm:not([class*="leading-"]):not(:where(.lesson-packet-sheet *)) {
+  line-height: 1.5;
+}
+html[data-theme="studio"] .text-xs:not([class*="sm:text-"], [class*="md:text-"], [class*="lg:text-"]):not(:where(.lesson-packet-sheet *)) {
+  font-size: 0.8125rem;
+}
+
+html[data-theme="studio"] .font-display {
+  letter-spacing: -0.008em;
+}
+html[data-theme="studio"] :is(h1, h2, p).font-display:is(.text-3xl, .text-5xl) {
+  letter-spacing: -0.022em;
+}
+/* The landing headline's "classroom OS" is one step of the same voice, not a new one. */
+html[data-theme="studio"] .font-dm-serif {
+  letter-spacing: -0.03em;
+}
+
+/* Pages that set headings in bold body text join the display face. */
+html[data-theme="studio"] main :is(h1, h2, h3):not(.font-display):not(:where(.lesson-packet-sheet *)),
+html[data-theme="studio"] main p.text-2xl.font-bold {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+html[data-theme="studio"] main :is(h1, p).text-2xl.font-bold {
+  font-size: 1.875rem;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+}
+html[data-theme="studio"] main h2.text-xl.font-bold {
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+html[data-theme="studio"] main h3.font-semibold:not([class*="text-"]) {
+  font-size: 1.125rem;
+}
+
+html[data-theme="studio"] main :is(h1, h2) {
+  text-wrap: balance;
+}
+
+/* Fields nested in a bold label should not hold bold text. */
+html[data-theme="studio"] main :is(input, textarea, select) {
+  font-weight: 400;
+  color: hsl(var(--foreground));
+}
+
+html[data-theme="studio"] ::placeholder {
+  color: rgb(var(--slate-400));
+}
+
+/* Question boxes start one line tall; let them grow so a wrapped line is never cut. */
+html[data-theme="studio"] main li textarea {
+  field-sizing: content;
+}
+
+/* Fragment Mono has one weight, so never let the browser fake a bold. */
+html[data-theme="studio"] .font-mono {
+  font-weight: 400;
+  font-synthesis: none;
+}
+
+/* Section labels: the class site's mono label, in sentence case so word shapes survive. */
+html[data-theme="studio"] .eyebrow {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 0.875rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+html[data-theme="studio"] .eyebrow::before {
+  content: none;
+}
+
+/* Facts you look up: due dates, points, codes, number and date fields. */
+html[data-theme="studio"] li > a .rounded-full:is(.bg-amber-100, .bg-slate-100),
+html[data-theme="studio"] main :is(aside p, [data-specimen] p + p.text-xs, h2 + p).text-amber-700,
+html[data-theme="studio"] ul[aria-label="Students"] button > span,
+html[data-theme="studio"] input:is([type="number"], [type="date"], [type="datetime-local"]),
+html[data-theme="studio"] input[aria-label="Class join code"] {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-synthesis: none;
+  letter-spacing: -0.01em;
+}
+html[data-theme="studio"] li > a .rounded-full:is(.bg-amber-100, .bg-slate-100),
+html[data-theme="studio"] main :is(aside p, [data-specimen] p + p.text-xs).text-amber-700,
+html[data-theme="studio"] ul[aria-label="Students"] button > span {
+  font-size: 0.75rem;
+}
+html[data-theme="studio"] code.text-lg.font-mono {
+  letter-spacing: 0.12em;
+}
+
+/* ---------- Class covers ----------
+ * Solid card stock in the teacher's colour, with a bound spine. Lightness is capped so
+ * white lettering passes on any colour a teacher picks, yellow included; hue is kept. */
+
+html[data-theme="studio"] [data-class-banner] {
+  --studio-cover: color-mix(in srgb, var(--banner-color) 62%, black);
+  --studio-spine-width: 1rem;
+  background-color: var(--studio-cover) !important;
+  background-image: linear-gradient(
+    90deg,
+    rgb(0 0 0 / 0.3) 0 calc(var(--studio-spine-width) - 1px),
+    rgb(0 0 0 / 0.45) calc(var(--studio-spine-width) - 1px) var(--studio-spine-width),
+    transparent var(--studio-spine-width)
+  ) !important;
+}
+@supports (color: oklch(from red l c h)) {
+  html[data-theme="studio"] [data-class-banner] {
+    --studio-cover: oklch(from var(--banner-color) min(l, var(--studio-cover-lightness)) c h);
+  }
+}
+html[data-theme="studio"] [data-class-banner="card"] {
+  --studio-spine-width: 0.625rem;
+  padding-left: 1.625rem;
+}
+html[data-theme="studio"] [data-class-banner="page"] {
+  padding-left: 2.5rem;
+}
+/* The blurred orbs become one layer of card-stock grain. */
+html[data-theme="studio"] [data-class-banner] > [aria-hidden] {
+  display: none;
+}
+html[data-theme="studio"] [data-class-banner]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.9 -0.28'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.16;
+}
+html[data-theme="studio"] [data-class-banner] :is(h1, h2, p) {
+  z-index: 1;
+}
+html[data-theme="studio"] [data-class-banner] h2 {
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+html[data-theme="studio"] [data-class-banner] p {
+  margin-top: 0.375rem;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: rgb(255 255 255 / 0.97);
+}
+html[data-theme="studio"] [data-class-banner="page"] p {
+  font-size: 0.9375rem;
+}
+
+/* ---------- Surfaces ---------- */
+
+html[data-theme="studio"] body > header,
+html[data-theme="studio"] body header.sticky {
+  background-color: hsl(var(--background) / 0.94);
+  border-bottom-color: rgb(var(--border-default));
+}
+
+/* Landing hero: blank paper. The wash and the line that ran through the headline go. */
+html[data-theme="studio"] section > .absolute.inset-0.bg-gradient-to-br,
+html[data-theme="studio"] section > .absolute.h-px {
+  display: none;
+}
+
+/* The rail on a Stream post is the same binding as the class cover. */
+html[data-theme="studio"] .absolute.w-1.bg-brand-gradient {
+  width: 0.375rem;
+  opacity: 1;
+}
+
+/* Badges are cut labels, not pills. Avatars and counters stay round. */
+html[data-theme="studio"] :is(.px-2, .px-2\.5).rounded-full {
+  border-radius: var(--radius-xs);
+}
+
+/* ---------- Controls ---------- */
+
+html[data-theme="studio"] button.bg-amber-600 {
+  background-color: rgb(var(--studio-destructive));
+}
+html[data-theme="studio"] button.bg-amber-600:hover {
+  background-color: rgb(var(--studio-destructive-hover));
+}
+html.dark[data-theme="studio"] .dark\:hover\:bg-slate-700:hover {
+  background-color: rgb(62 70 65);
+}
+html[data-theme="studio"] header .bg-amber-500 {
+  background-color: rgb(var(--red-600));
+}
+html.dark[data-theme="studio"] header .bg-amber-500 {
+  background-color: rgb(var(--studio-destructive));
+}
+
+/* Bare fields get the same edge as the shared Input. */
+html[data-theme="studio"] main :is(select, textarea.border:not([class*="border-slate"], [class*="border-red"])) {
+  border-color: rgb(var(--slate-300));
+}
+html.dark[data-theme="studio"] main :is(select, textarea.border:not([class*="border-slate"], [class*="border-red"])) {
+  border-color: rgb(var(--slate-700));
+}
+html[data-theme="studio"] main select {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: var(--radius-lg);
+  background-color: rgb(var(--surface));
+}
+html.dark[data-theme="studio"] main select {
+  background-color: rgb(var(--slate-900));
+}
+
+/* One focus mark everywhere. It lands exactly on the rings some controls already draw. */
+html[data-theme="studio"] :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid rgb(var(--focus-ring));
+  outline-offset: 2px;
+}
+html[data-theme="studio"] :is(input:not([type="checkbox"]), select, textarea):focus-visible {
+  outline-offset: 0;
+}
+html[data-theme="studio"] .focus-visible\:ring-inset:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A student's answer is a sheet laid on the page. */
+html[data-theme="studio"] main ul[aria-label="Students"] + div p.whitespace-pre-wrap {
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface));
+  font-size: 1rem;
+  line-height: 1.6;
+}
+html.dark[data-theme="studio"] main ul[aria-label="Students"] + div p.whitespace-pre-wrap {
+  background-color: rgb(var(--slate-900));
+}
+
+html[data-theme="studio"] main div.flex.gap-2:has(> form) {
+  align-items: center;
+}
+html[data-theme="studio"] main div.flex.gap-2 > form.flex {
+  align-items: center;
+}
+
+/* Links inside sentences are underlined at rest, so colour is not the only sign. */
+html[data-theme="studio"] main a.hover\:underline {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgb(var(--slate-300));
+  text-underline-offset: 0.2em;
+}
+html[data-theme="studio"] main a.hover\:underline:hover {
+  text-decoration-thickness: 2px;
+  text-decoration-color: currentColor;
+}
+
+/* A column of names reads better without a rule under each; ink-teal marks them. */
+html[data-theme="studio"] main td a.hover\:underline {
+  color: rgb(var(--teal-800));
+  text-decoration-line: none;
+}
+html[data-theme="studio"] main td a.hover\:underline:hover {
+  text-decoration-line: underline;
+}
+html.dark[data-theme="studio"] main td a.hover\:underline {
+  color: rgb(var(--teal-300));
+}
+
+/* ---------- States that must not rest on colour ---------- */
+
+/* Hidden drafts are drawn in dashes, like a sketch; posted work is plain. */
+html[data-theme="studio"] li > a > span.shrink-0.text-amber-700:not(.h-9) {
+  padding: 0.0625rem 0.5rem;
+  border: 1px dashed currentColor;
+  border-radius: var(--radius-xs);
+}
+html[data-theme="studio"] li > a > span.h-9.bg-amber-50 {
+  border: 1px dashed rgb(var(--amber-700));
+}
+html.dark[data-theme="studio"] li > a > span.h-9.bg-amber-50 {
+  border-color: rgb(var(--amber-300));
+}
+
+/* The student being graded carries the spine too. */
+html[data-theme="studio"] ul[aria-label="Students"] button.bg-teal-100 {
+  box-shadow: inset 0.25rem 0 0 rgb(var(--teal-700));
+  font-weight: 600;
+}
+html.dark[data-theme="studio"] ul[aria-label="Students"] button.bg-teal-100 {
+  background-color: rgb(var(--teal-950));
+  box-shadow: inset 0.25rem 0 0 rgb(var(--teal-400));
+}
+
+html[data-theme="studio"] nav[aria-label="Class sections"] a[aria-current="page"] {
+  border-bottom-width: 3px;
+  font-weight: 700;
+}
+
+/* Sign-in errors arrive in amber; an error is brick here. */
+html[data-theme="studio"] p.text-amber-700[role="alert"] {
+  color: rgb(var(--red-700));
+}
+html.dark[data-theme="studio"] p.text-amber-700[role="alert"] {
+  color: rgb(var(--red-300));
+}
+
+/* Text with no dark class of its own. */
+html.dark[data-theme="studio"] main :is(.text-teal-600, .text-teal-700):not([class*="dark:text-"], .lesson-packet-sheet *),
+html.dark[data-theme="studio"] .hover\:text-teal-700:hover {
+  color: rgb(var(--teal-300));
+}
+html.dark[data-theme="studio"] main .text-amber-600:not([class*="dark:text-"], .lesson-packet-sheet *) {
+  color: rgb(var(--amber-300));
+}
+html.dark[data-theme="studio"] main :is(.text-red-600, .text-red-700):not([class*="dark:text-"], .lesson-packet-sheet *) {
+  color: rgb(var(--red-300));
+}
+
+/* ---------- Tables ---------- */
+
+html[data-theme="studio"] main table:not(:where(.lesson-packet-sheet *)) {
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme="studio"] main thead tr:not(:where(.lesson-packet-sheet *)) {
+  border-bottom: 2px solid rgb(var(--slate-900));
+}
+html.dark[data-theme="studio"] main thead tr:not(:where(.lesson-packet-sheet *)) {
+  border-bottom-color: rgb(var(--slate-400));
+}
+html[data-theme="studio"] main :is(th, td):not(:last-child):not(:where(.lesson-packet-sheet *)) {
+  padding-right: 0.75rem;
+}
+html[data-theme="studio"] main td .font-mono.text-xs {
+  font-size: 0.875rem;
+}
+
+/* ---------- Phones ---------- */
+
+@media (max-width: 639px) {
+  /* Your classes: let the join form and buttons wrap instead of pushing the page wide. */
+  html[data-theme="studio"] main div.flex.gap-2:has(> form) {
+    flex-wrap: wrap;
+  }
+  /* Grading: students above the work, so neither column is crushed. */
+  html[data-theme="studio"] main div:has(> ul[aria-label="Students"]) {
+    flex-direction: column;
+  }
+  html[data-theme="studio"] main ul[aria-label="Students"] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.25rem;
+    width: 100%;
+    padding: 0 0 1rem;
+    border-right: 0;
+    border-bottom: 1px solid rgb(var(--border-default));
+  }
+  html[data-theme="studio"] main ul[aria-label="Students"] > li {
+    margin: 0 !important; /* over Tailwind's space-y */
+  }
+  html[data-theme="studio"] main ul[aria-label="Students"] + div .flex.gap-2 {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="studio"] {
+    scroll-behavior: auto;
+  }
+  html[data-theme="studio"] :is(*, *::before, *::after) {
+    animation: none !important;
+    transition: none !important;
+  }
+  html[data-theme="studio"] :is(a, button, article, div, li, span, svg):is(:hover, :active, .group:hover *) {
+    transform: none;
+  }
 }

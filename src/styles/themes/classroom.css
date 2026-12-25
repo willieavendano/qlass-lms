@@ -1,15 +1,619 @@
-/* Classroom. Currently identical to the default look.
+/* Classroom: plain, bright and familiar.
  *
- * Every selector in this file must start with one of the two below. The "html"
- * prefix makes a theme outrank the defaults in tokens.css whatever the load order.
+ * The interface stays neutral so the teacher's banner colour can be the colour on the
+ * page. Three things carry the look:
+ *   1. The class colour runs on past its banner, as a pale band behind the tabs and down
+ *      into the foot of each card on the class list.
+ *   2. The open tab is a folder tab: the page itself, rising into that band.
+ *   3. Headings in Gabarito over Radio Canada.
  *
- * Light values also apply in dark mode until the dark block overrides them, so
- * anything set in the first block usually needs a partner in the second.
- *
+ * Every selector must start with html[data-theme="classroom"] or its .dark form.
  * Tokens: src/styles/tokens.css. Rules: docs/design-explorations.md. */
 
+/* ---------- Tokens ---------- */
+
 html[data-theme="classroom"] {
+  --surface: 255 255 255;
+  --on-accent: 255 255 255;
+  --background: 195 20% 98%;
+  --foreground: 203 24% 12%;
+  --muted: 195 20% 95%;
+
+  /* Neutrals with a trace of blue-green. 300 draws control edges (3:1 on white) and
+     400 draws placeholders (4.5:1). */
+  --slate-50: 244, 247, 248;
+  --slate-100: 234, 239, 241;
+  --slate-200: 217, 225, 228;
+  --slate-300: 130, 144, 151;
+  --slate-400: 98, 112, 119;
+  --slate-500: 80, 94, 101;
+  --slate-600: 66, 79, 86;
+  --slate-700: 49, 61, 67;
+  --slate-800: 34, 44, 50;
+  --slate-900: 22, 31, 36;
+  --slate-950: 13, 20, 24;
+
+  /* Teal survives as the Qlass colour, cleaner and a step towards blue. */
+  --teal-50: 232, 246, 248;
+  --teal-100: 208, 236, 240;
+  --teal-200: 165, 217, 224;
+  --teal-300: 104, 191, 202;
+  --teal-400: 36, 158, 172;
+  --teal-500: 0, 132, 147;
+  --teal-600: 0, 118, 133;
+  --teal-700: 0, 103, 117;
+  --teal-800: 0, 82, 94;
+  --teal-900: 3, 65, 75;
+  --teal-950: 4, 44, 51;
+
+  --amber-50: 255, 246, 224;
+  --amber-100: 255, 236, 194;
+  --amber-200: 250, 216, 143;
+  --amber-300: 201, 143, 36;
+  --amber-600: 158, 98, 0;
+  --amber-700: 135, 80, 0;
+  --amber-800: 110, 64, 0;
+
+  --red-50: 254, 240, 241;
+  --red-100: 253, 224, 227;
+  --red-400: 219, 76, 92;
+  --red-600: 196, 32, 56;
+  --red-700: 168, 22, 46;
+  --red-800: 137, 18, 38;
+
+  --font-body: var(--font-classroom-body-ext), var(--font-classroom-body), system-ui, sans-serif;
+  --font-display: var(--font-classroom-display-ext), var(--font-classroom-display), var(--font-classroom-body), sans-serif;
+  --font-accent: var(--font-display);
+  --font-mono: var(--font-body);
+
+  --page-image: none;
+  --grain-image: none;
+  --grain-opacity: 0;
+  --brand-gradient: linear-gradient(rgb(var(--teal-700)), rgb(var(--teal-700)));
+
+  /* Controls 12px, small controls 10px, cards 20px, banners 24px. */
+  --radius: 0.75rem;
+  --radius-xs: 0.375rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+
+  /* Cards sit on the page; only what you can press lifts, and not far. */
+  --shadow-soft: 0 0 #0000;
+  --shadow-card: 0 1px 2px 0 rgb(22 31 36 / 0.05);
+  --shadow-lifted: 0 2px 4px -1px rgb(22 31 36 / 0.08), 0 8px 20px -8px rgb(22 31 36 / 0.16);
+  --banner-text-shadow: 0 0 0 transparent;
+
+  --selection-background: var(--teal-200);
+  --selection-foreground: var(--teal-950);
+  --scrollbar-thumb: rgb(var(--slate-300));
+
+  /* Read by the banner rules below. */
+  --classroom-page: hsl(var(--background));
+  --classroom-card: rgb(var(--surface));
+  --classroom-band: 11%;
+  --classroom-foot: 8%;
+  --classroom-cap-light: 1;
+  --classroom-cap-dark: 0.18;
+
+  accent-color: rgb(var(--teal-700));
 }
 
+/* Dark is a room with the lights down, not a black screen: a soft graphite page, cards a
+ * step lighter than it, no shadows, no glow, and class colours turned down to match. */
 html.dark[data-theme="classroom"] {
+  --surface: 35 42 46;
+  --background: 200 13% 11%;
+  --foreground: 195 14% 91%;
+  --muted: 200 13% 14%;
+
+  --slate-50: 244, 247, 248;
+  --slate-100: 230, 236, 238;
+  --slate-200: 214, 222, 225;
+  --slate-300: 194, 204, 208;
+  --slate-400: 173, 185, 190;
+  --slate-500: 163, 176, 181;
+  --slate-600: 163, 176, 181;
+  --slate-700: 124, 138, 145;
+  --slate-800: 52, 61, 66;
+  --slate-900: 35, 42, 46;
+  --slate-950: 24, 29, 32;
+
+  --teal-50: 232, 246, 248;
+  --teal-100: 201, 234, 239;
+  --teal-200: 168, 221, 228;
+  --teal-300: 132, 205, 215;
+  --teal-400: 108, 193, 204;
+  --teal-500: 0, 126, 141;
+  --teal-600: 0, 114, 128;
+  --teal-700: 108, 193, 204;
+  --teal-800: 132, 205, 215;
+  --teal-900: 18, 80, 90;
+  --teal-950: 16, 64, 72;
+
+  --amber-200: 250, 216, 148;
+  --amber-300: 240, 197, 112;
+  --amber-400: 236, 187, 94;
+  --amber-600: 236, 187, 94;
+  --amber-700: 201, 152, 66;
+  --amber-800: 150, 110, 44;
+  --amber-900: 94, 66, 20;
+  --amber-950: 82, 58, 20;
+
+  --red-300: 255, 176, 184;
+  --red-400: 255, 150, 161;
+  --red-500: 232, 96, 112;
+  --red-600: 255, 150, 161;
+  --red-700: 255, 150, 161;
+  --red-950: 98, 26, 38;
+
+  --brand-gradient: linear-gradient(rgb(var(--teal-600)), rgb(var(--teal-600)));
+
+  --shadow-card: 0 0 #0000;
+  --shadow-lifted: 0 0 0 1px rgb(var(--slate-700));
+
+  --focus-ring: var(--teal-300);
+  --focus-ring-dark: var(--teal-300);
+  --selection-background: var(--teal-900);
+  --selection-foreground: var(--teal-50);
+  --scrollbar-thumb: rgb(var(--slate-700));
+
+  --classroom-band: 20%;
+  --classroom-foot: 12%;
+  --classroom-cap-light: 0.42;
+  --classroom-cap-dark: 0.13;
+
+  accent-color: rgb(var(--teal-400));
+}
+
+/* ---------- Type ---------- */
+
+/* Gabarito is wide open at text sizes and needs only a little tightening when large. */
+html[data-theme="classroom"] .font-display {
+  letter-spacing: -0.005em;
+}
+html[data-theme="classroom"] :is(.text-3xl, .text-4xl, .text-5xl).font-display {
+  letter-spacing: -0.015em;
+}
+
+/* Admin, settings, import and assignment pages set headings in bold body text. */
+html[data-theme="classroom"] main :is(h1, h2, h3, h4) {
+  font-family: var(--font-display);
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+/* The landing page's one accent word: colour only, in the same upright face. */
+html[data-theme="classroom"] .font-dm-serif {
+  font-style: normal;
+}
+
+/* Section labels are headings here, in plain sentence case. */
+html[data-theme="classroom"] .eyebrow {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+  letter-spacing: -0.005em;
+  text-transform: none;
+  color: hsl(var(--foreground));
+}
+html[data-theme="classroom"] .eyebrow::before {
+  display: none;
+}
+
+/* IDs and codes use the body face, whose figures are already one width. Real code
+ * keeps a monospace. */
+html[data-theme="classroom"] pre {
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+html[data-theme="classroom"] code.font-mono {
+  letter-spacing: 0.12em;
+}
+
+/* Small labels follow the same rule. Severity tags stay in capitals. */
+html[data-theme="classroom"] main :is(p, legend).uppercase {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* ---------- Header ---------- */
+
+html[data-theme="classroom"] body > header {
+  background: rgb(var(--surface));
+  backdrop-filter: none;
+}
+html.dark[data-theme="classroom"] body > header {
+  background: rgb(var(--slate-950));
+}
+/* Unread count: the main colour, since amber means "due" and red means "wrong". */
+html[data-theme="classroom"] header .bg-amber-500 {
+  background: rgb(var(--teal-700));
+}
+html.dark[data-theme="classroom"] header .bg-amber-500 {
+  background: rgb(var(--teal-300));
+  color: rgb(var(--slate-950));
+}
+
+/* ---------- Class colour ---------- */
+
+/* The teacher's hue, always readable. Luminance (y) decides everything:
+ *   up to 0.30     white text, with the fill eased down to the cap if it is brighter
+ *   above 0.30     black text, on the exact colour chosen
+ * Scaling x, y and z together dims a colour without shifting its hue. */
+html[data-theme="classroom"] [data-class-banner] {
+  background: var(--banner-color) !important;
+  color: #fff;
+}
+@supports (color: color(from red xyz-d65 x y z)) {
+  html[data-theme="classroom"] [data-class-banner] {
+    --classroom-fill: color(
+      from var(--banner-color) xyz-d65
+        calc(x * (clamp(0, (y - 0.3) * 10000, 1) * min(1, var(--classroom-cap-light) / y) + (1 - clamp(0, (y - 0.3) * 10000, 1)) * min(1, var(--classroom-cap-dark) / y)))
+        calc(y * (clamp(0, (y - 0.3) * 10000, 1) * min(1, var(--classroom-cap-light) / y) + (1 - clamp(0, (y - 0.3) * 10000, 1)) * min(1, var(--classroom-cap-dark) / y)))
+        calc(z * (clamp(0, (y - 0.3) * 10000, 1) * min(1, var(--classroom-cap-light) / y) + (1 - clamp(0, (y - 0.3) * 10000, 1)) * min(1, var(--classroom-cap-dark) / y)))
+    );
+    background: var(--classroom-fill) !important;
+    color: color(
+      from var(--banner-color) xyz-d65
+        calc(0.9505 * (1 - clamp(0, (y - 0.3) * 10000, 1)))
+        calc(1 - clamp(0, (y - 0.3) * 10000, 1))
+        calc(1.089 * (1 - clamp(0, (y - 0.3) * 10000, 1)))
+    );
+  }
+}
+html[data-theme="classroom"] [data-class-banner] :is(h1, h2, p) {
+  color: inherit;
+}
+
+/* The blurred orbs become one crisp, cropped Q, cut from a single shape so its ring and
+ * tail never overlap. It is drawn in the opposite of the text colour, so a long class name
+ * gains contrast where it crosses. */
+html[data-theme="classroom"] [data-class-banner] > [aria-hidden]:first-child {
+  top: -3.5rem;
+  right: 1.5rem;
+  width: 15rem;
+  height: 15rem;
+  border-radius: 0;
+  background: currentColor;
+  filter: invert(1);
+  opacity: 0.13;
+  -webkit-mask: var(--classroom-q);
+  mask: var(--classroom-q);
+  --classroom-q:
+    radial-gradient(closest-side, transparent 69.5%, #000 70%, #000 99.5%, transparent 100%),
+    linear-gradient(45deg, transparent 36%, #000 36.5%, #000 63.5%, transparent 64%) 100% 100% / 40% 40% no-repeat;
+}
+html[data-theme="classroom"] [data-class-banner="page"] > [aria-hidden]:nth-child(2) {
+  display: none;
+}
+html[data-theme="classroom"] [data-class-banner="card"] > [aria-hidden]:first-child {
+  top: -1.75rem;
+  right: -0.75rem;
+  width: 7.5rem;
+  height: 7.5rem;
+}
+
+/* The banner's shadow is a flat, full-width band, clipped to run from the app header to
+ * the foot of the tabs. A shadow never adds scroll width. */
+html[data-theme="classroom"] [data-class-banner="page"] {
+  border-radius: 1.5rem;
+  box-shadow: none;
+}
+html[data-theme="classroom"] [data-class-banner="page"]:has(+ .mt-6 > nav) {
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--banner-color) var(--classroom-band), var(--classroom-page));
+  clip-path: inset(-1.5rem -100vmax -4.25rem);
+}
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 {
+  position: relative;
+}
+
+/* The open tab is the page, rising into the band with a flared foot. */
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav {
+  height: 2.75rem;
+  border: 0;
+}
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav > a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding-block: 0;
+  border: 0;
+  border-radius: 0.75rem 0.75rem 0 0;
+  color: rgb(var(--slate-600));
+}
+html.dark[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav > a {
+  color: rgb(var(--slate-200));
+}
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav > a:hover {
+  background: none;
+  color: hsl(var(--foreground));
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav > a[aria-current="page"] {
+  background: var(--classroom-page);
+  color: hsl(var(--foreground));
+  font-weight: 700;
+  text-decoration: none;
+}
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav > a[aria-current="page"]::before,
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav > a[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 0.75rem;
+  height: 0.75rem;
+  pointer-events: none;
+}
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav > a[aria-current="page"]::before {
+  right: 100%;
+  background: radial-gradient(circle at 0 0, transparent 0.72rem, var(--classroom-page) 0.75rem);
+}
+html[data-theme="classroom"] [data-class-banner="page"] + .mt-6 > nav > a[aria-current="page"]::after {
+  left: 100%;
+  background: radial-gradient(circle at 100% 0, transparent 0.72rem, var(--classroom-page) 0.75rem);
+}
+
+/* Class list: the same colour, paler, fills the foot of the card. */
+html[data-theme="classroom"] article:has(> [data-class-banner="card"]) {
+  border-color: transparent;
+  background: var(--classroom-card);
+}
+html[data-theme="classroom"] [data-class-banner="card"] {
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--banner-color) var(--classroom-foot), var(--classroom-card));
+}
+html[data-theme="classroom"] [data-class-banner="card"] + div {
+  position: relative;
+  color: rgb(var(--slate-600));
+}
+/* "OWNER" reads as "Owner", without a pill. */
+html[data-theme="classroom"] [data-class-banner="card"] + div > span:first-child {
+  display: inline-block;
+  padding: 0;
+  background: none;
+  color: inherit;
+  text-transform: lowercase;
+}
+html[data-theme="classroom"] [data-class-banner="card"] + div > span:first-child::first-letter {
+  text-transform: uppercase;
+}
+
+/* ---------- Controls ---------- */
+
+/* Bare textareas and selects get the same edge as the shared inputs. */
+html[data-theme="classroom"] main :is(input, textarea, select):not([class*="border-red"]) {
+  border-color: rgb(var(--slate-300));
+}
+html.dark[data-theme="classroom"] main :is(input, textarea, select):not([class*="border-red"]) {
+  border-color: rgb(var(--slate-700));
+}
+html[data-theme="classroom"] main select {
+  min-height: 2.5rem;
+  background-color: rgb(var(--surface));
+}
+html[data-theme="classroom"] main ::placeholder {
+  color: rgb(var(--slate-400));
+  opacity: 1;
+}
+
+/* One focus treatment everywhere, including links, selects and the grading list. */
+html[data-theme="classroom"] :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid rgb(var(--focus-ring));
+  outline-offset: 2px;
+}
+html[data-theme="classroom"] :is(input, select, textarea):focus-visible {
+  outline-offset: 0;
+}
+html[data-theme="classroom"] li > a:focus-visible,
+html[data-theme="classroom"] nav[aria-label="Class sections"] a:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Destructive is red. Amber keeps to hidden drafts and due dates. */
+html[data-theme="classroom"] .bg-amber-600 {
+  background: rgb(196, 32, 56);
+}
+html[data-theme="classroom"] .bg-amber-600:hover {
+  background: rgb(168, 22, 46);
+}
+html[data-theme="classroom"] [role="alert"].text-amber-700 {
+  color: rgb(var(--red-700));
+}
+html.dark[data-theme="classroom"] [role="alert"].text-amber-700 {
+  color: rgb(var(--red-400));
+}
+
+/* Dark: shades that carry another job above are put right here. */
+html.dark[data-theme="classroom"] .bg-teal-700 {
+  background: rgb(var(--teal-600));
+}
+html.dark[data-theme="classroom"] .bg-teal-700:hover {
+  background: rgb(var(--teal-500));
+}
+html.dark[data-theme="classroom"] button.bg-slate-100:hover {
+  background: rgb(66, 77, 83);
+}
+
+/* Panels share a line colour with inputs; only inputs need it this strong. */
+html.dark[data-theme="classroom"] main :is(div, ul, fieldset, details, section, article).dark\:border-slate-700 {
+  border-color: rgb(74, 85, 91);
+}
+
+/* ---------- Stream and Classwork ---------- */
+
+/* No rail: the author and the title already say where a post starts. */
+html[data-theme="classroom"] .bg-brand-gradient.absolute {
+  display: none;
+}
+
+/* Topic heading: a full-size title with its count at the far end. The 01, 02 markers
+ * are decoration, already hidden from screen readers. */
+html[data-theme="classroom"] main section > h2:has(> .font-mono[aria-hidden]) {
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  justify-content: space-between;
+}
+html[data-theme="classroom"] main section > h2 > .font-mono[aria-hidden] {
+  display: none;
+}
+
+/* Hidden drafts differ by outline as well as hue. */
+html[data-theme="classroom"] li span.h-9.bg-amber-50 {
+  outline: 1.5px dashed rgb(var(--amber-700));
+  outline-offset: -1.5px;
+}
+
+/* The student open in the grading list is bold as well as tinted. */
+html[data-theme="classroom"] ul[aria-label="Students"] button.bg-teal-100 {
+  font-weight: 600;
+}
+
+/* Plain bordered panels ("Your work", new record) are cards like any other. */
+html[data-theme="classroom"] main .rounded-xl.border:not([class*="bg-"]) {
+  background: var(--classroom-card);
+}
+
+/* ---------- Tables ---------- */
+
+html[data-theme="classroom"] main table {
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  border: 1px solid rgb(var(--border-default));
+  border-radius: var(--radius-2xl);
+  background: var(--classroom-card);
+}
+html[data-theme="classroom"] main :is(th, td) {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid rgb(var(--border-default));
+}
+html[data-theme="classroom"] main tbody tr > td {
+  vertical-align: baseline;
+}
+html[data-theme="classroom"] main tbody tr:last-child > td {
+  border-bottom: 0;
+}
+html[data-theme="classroom"] main th {
+  padding-block: 0.625rem;
+  background: rgb(var(--slate-50));
+  color: rgb(var(--slate-600));
+  font-weight: 600;
+}
+html.dark[data-theme="classroom"] main th {
+  background: rgb(var(--slate-800));
+  color: rgb(var(--slate-300));
+}
+
+html[data-theme="classroom"] main td .font-mono {
+  margin-right: 0.5rem;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+html[data-theme="classroom"] main td .font-mono + .ml-2 {
+  display: inline-block;
+  margin-left: 0;
+}
+
+/* ---------- Landing ---------- */
+
+/* The same flat band as a class page, in the Qlass colour. */
+html[data-theme="classroom"] main section > .absolute.bg-gradient-to-br {
+  background: rgb(var(--teal-50));
+}
+html.dark[data-theme="classroom"] main section > .absolute.bg-gradient-to-br {
+  background: rgba(var(--teal-950), 0.45);
+}
+html[data-theme="classroom"] main section > .absolute.h-px {
+  display: none;
+}
+
+/* ---------- Phones ---------- */
+
+@media (max-width: 639px) {
+  /* Thumb-sized controls. 16px text also stops iOS zooming in on a focused field. */
+  html[data-theme="classroom"] :is(main, header) :is(button, a).inline-flex.whitespace-nowrap {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  html[data-theme="classroom"] main :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+  html[data-theme="classroom"] nav[aria-label="Class sections"] > a {
+    flex: 1;
+    justify-content: center;
+  }
+  html[data-theme="classroom"] main :is(th, td) {
+    padding-inline: 0.75rem;
+  }
+  /* The five-column accounts table scrolls inside itself, not the page. */
+  html[data-theme="classroom"] main table:has(th:nth-child(5)) {
+    display: block;
+    overflow-x: auto;
+  }
+
+  /* A smaller Q, clear of the class name. */
+  html[data-theme="classroom"] [data-class-banner="page"] > [aria-hidden]:first-child {
+    top: -2rem;
+    right: -0.75rem;
+    width: 10rem;
+    height: 10rem;
+  }
+
+  /* Class list: the join form takes its own row instead of pushing the page sideways. */
+  html[data-theme="classroom"] main .flex.gap-2:has(> form) {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  html[data-theme="classroom"] main .flex.gap-2 > form.flex {
+    flex: 1 0 100%;
+  }
+  html[data-theme="classroom"] main .flex.gap-2 > form.flex > input {
+    flex: 1;
+  }
+
+  /* Grading: students become a strip to swipe, with the work below at full width. */
+  html[data-theme="classroom"] main .flex:has(> ul[aria-label="Students"]) {
+    flex-direction: column;
+    gap: 1rem;
+  }
+  html[data-theme="classroom"] ul[aria-label="Students"] {
+    display: flex;
+    gap: 0.5rem;
+    width: auto;
+    margin-inline: -1rem;
+    padding: 0.25rem 2.5rem 1rem 1rem;
+    overflow-x: auto;
+    /* The faded edge, not a scrollbar, says there are more students. */
+    scrollbar-width: none;
+    -webkit-mask: linear-gradient(to left, transparent, #000 2.5rem);
+    mask: linear-gradient(to left, transparent, #000 2.5rem);
+    border-right: 0;
+    border-bottom: 1px solid rgb(var(--border-default));
+  }
+  html[data-theme="classroom"] ul[aria-label="Students"].space-y-1 > li {
+    flex: none;
+    margin: 0;
+  }
+  html[data-theme="classroom"] main .flex.gap-2:has(> button + span) {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---------- Motion ---------- */
+
+/* Cards answer a pointer with depth, not by jumping. */
+html[data-theme="classroom"] main .group:hover {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="classroom"] *,
+  html[data-theme="classroom"] *::before,
+  html[data-theme="classroom"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
