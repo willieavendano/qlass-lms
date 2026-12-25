@@ -232,6 +232,11 @@ html[data-theme="studio"] ::placeholder {
   color: rgb(var(--slate-400));
 }
 
+/* Question boxes start one line tall; let them grow so a wrapped line is never cut. */
+html[data-theme="studio"] main li textarea {
+  field-sizing: content;
+}
+
 /* Fragment Mono has one weight, so never let the browser fake a bold. */
 html[data-theme="studio"] .font-mono {
   font-weight: 400;
