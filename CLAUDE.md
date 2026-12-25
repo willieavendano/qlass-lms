@@ -47,6 +47,8 @@ Two env files are required and must stay in sync: the Prisma CLI reads `.env`, N
 
 **Agentic course builder** (`src/lib/agent/*`, `src/lib/ai.ts`, `src/lib/oer.ts`, `src/lib/crypto.ts`): teachers can build AI-generated unit drafts. Providers are BYOK/local/env, resolved as user setting -> instance setting -> env. Keys are encrypted at rest with `ENCRYPTION_KEY`. Generated posts carry `Post.aiGenerated = true`. Every run is an auditable `AgentRun`. Keep the teacher review gate mandatory.
 
+**Visual tokens** live in `src/styles/tokens.css`; Tailwind's colours, fonts, radii and shadows resolve through them. `NEXT_PUBLIC_DESIGN_EXPLORATION=1` enables switchable themes for local comparison only. See `docs/design-explorations.md`.
+
 ## Deployment
 
 Production runs on Vercel (team `null-design`, project `qlass`, auto-deploys `main`) with Supabase for Postgres and file storage. `vercel.json` owns the build command (production build followed by a migration status check) and the daily digest cron. Prisma uses `DATABASE_URL` (pooled) at runtime and `DIRECT_URL` (direct) for migrations; both must be set everywhere the CLI runs. Preview builds are disabled until isolated. Run migrations separately through the reviewed release procedure. Schema changes ship as checked-in migrations under `prisma/migrations/`, never `db push`. See `docs/deployment.md`.

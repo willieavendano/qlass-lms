@@ -11,7 +11,7 @@
 //
 // Needs a running app on loopback, `npm run db:seed` and scripts/design-fixtures.mjs.
 // Uses the installed Google Chrome; set DESIGN_CHROME to use another executable.
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -75,7 +75,7 @@ const SCREENS = [
     },
   },
   { id: "records", label: "Student and staff records", as: "admin", path: () => "/admin/records", ready: "text=Ottoline Brask" },
-  { id: "design", label: "Specimen page", as: "teacher", path: () => "/design", ready: "[data-specimen]", explorationOnly: true },
+  { id: "design", label: "Specimen page", as: "teacher", path: () => "/design", ready: "[data-specimen] [aria-current=page]", explorationOnly: true },
 ];
 
 const launch = () =>
@@ -252,15 +252,22 @@ async function compare(a, b) {
 }
 
 async function writeSheet() {
-  const have = (theme, mode, width, id) => existsSync(join(OUT, theme, `${mode}-${width}`, `${id}.png`));
+  // Width and height from the PNG header, so lazy images do not move the page.
+  const size = (src) => {
+    const header = Buffer.alloc(24);
+    const file = openSync(join(OUT, src), "r");
+    readSync(file, header, 0, 24, 0);
+    closeSync(file);
+    return `width="${header.readUInt32BE(16)}" height="${header.readUInt32BE(20)}"`;
+  };
   const themes = THEMES.filter((t) => existsSync(join(OUT, t.slug)));
   const escape = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   const cell = (screen, theme) =>
     MODES.flatMap((mode) =>
       WIDTHS.map((width) => {
         const src = `${theme.slug}/${mode}-${width}/${screen.id}.png`;
-        return have(theme.slug, mode, width, screen.id)
-          ? `<a data-view="${mode}-${width}" href="${src}" target="_blank"><img loading="lazy" src="${src}" alt="${escape(`${screen.label}, ${theme.label}, ${mode}, ${width} pixels wide`)}"></a>`
+        return existsSync(join(OUT, src))
+          ? `<a data-view="${mode}-${width}" href="${src}" target="_blank"><img loading="lazy" ${size(src)} src="${src}" alt="${escape(`${screen.label}, ${theme.label}, ${mode}, ${width} pixels wide`)}"></a>`
           : `<p data-view="${mode}-${width}">Not captured</p>`;
       })
     ).join("");
@@ -284,7 +291,7 @@ header .cols{font-weight:600;padding:6px 0}
 section{padding:20px;scroll-margin-top:120px}
 h2{font-size:15px;margin:0 0 10px}
 .cols a{display:block;max-height:78vh;overflow:auto;border:1px solid var(--line);background:#fff}
-.cols img{display:block;width:100%}
+.cols img{display:block;width:100%;height:auto}
 [data-view]{display:none!important}
 ${MODES.flatMap((m) => WIDTHS.map((w) => `body[data-mode="${m}"][data-width="${w}"] [data-view="${m}-${w}"]`)).join(",")}{display:block!important}
 :focus-visible{outline:3px solid #2563eb;outline-offset:2px}

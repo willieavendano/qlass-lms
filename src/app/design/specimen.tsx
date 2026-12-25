@@ -4,7 +4,7 @@
 // wherever the app has them. Blocks marked "Markup from" copy a page that builds its
 // rows inline; if that page changes, copy it again.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import {
@@ -100,6 +100,10 @@ const dialogTitle = "font-display text-lg font-semibold tracking-tight";
 
 export function Specimen() {
   const [drafts, setDrafts] = useState(DRAFTS);
+  // Next uses a separate copy of PathnameContext on the server, so the tabs below
+  // can only be told which page they are on in the browser.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   return (
     <div data-specimen className="mx-auto max-w-4xl space-y-10 px-4 py-8">
@@ -267,9 +271,11 @@ export function Specimen() {
         ))}
         {/* The real tabs, told they are on Classwork. There is no such class to open. */}
         <div onClickCapture={(e) => e.preventDefault()}>
-          <PathnameContext.Provider value="/class/specimen/classwork">
-            <ClassNav classId="specimen" teacher />
-          </PathnameContext.Provider>
+          {mounted && (
+            <PathnameContext.Provider value="/class/specimen/classwork">
+              <ClassNav classId="specimen" teacher />
+            </PathnameContext.Provider>
+          )}
         </div>
       </Section>
 
