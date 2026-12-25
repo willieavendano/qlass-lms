@@ -183,7 +183,7 @@ html[data-theme="studio"] [data-class-banner] {
 Taken from `main` at `56b11bb`, before this branch.
 
 **Colour.** Four Tailwind families, counted as class uses: slate about 520, teal 200, amber
-70, red 60. No other family appears. `bg-white` had 28 uses and `text-white` 10. Literal
+70, red 60. No other family appears. `bg-white` had 27 uses and `text-white` 10. Literal
 colours in the interface were limited to the page glow, the brand gradient, the scrollbar,
 the default banner colour `#0d9488`, and the print stylesheet. `--primary`, `--accent` and
 `--primary-foreground` were defined but never used; they are gone.
