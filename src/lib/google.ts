@@ -42,15 +42,19 @@ export class GoogleNotConnectedError extends Error {
  * scopes. Throws GoogleNotConnectedError if absent or under-scoped.
  */
 export async function getGoogleAccount(userId: string) {
-  const account = await prisma.account.findFirst({
-    where: { userId, provider: "google" },
+  // The sign-in identity and the one connected for Classroom may differ.
+  const accounts = await prisma.account.findMany({
+    where: { userId, provider: "google", access_token: { not: null } },
+    orderBy: { id: "desc" },
   });
-  if (!account?.access_token) {
+  if (accounts.length === 0) {
     throw new GoogleNotConnectedError("not_connected");
   }
-  const granted = new Set(account.scope?.split(" ") ?? []);
-  const missing = CLASSROOM_SCOPES.some((s) => !granted.has(s));
-  if (missing) {
+  const account = accounts.find((a) => {
+    const granted = new Set(a.scope?.split(" "));
+    return CLASSROOM_SCOPES.every((s) => granted.has(s));
+  });
+  if (!account) {
     throw new GoogleNotConnectedError("missing_scopes");
   }
   return account;

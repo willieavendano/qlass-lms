@@ -2,12 +2,21 @@ import assert from "node:assert/strict";
 import { createSign, generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
-/** A loopback Google and GitHub. An authorization code is just the profile. */
+const BASIC = "openid email profile";
+const CLASSROOM = [
+  "courses.readonly", "rosters.readonly", "coursework.students.readonly",
+  "announcements.readonly", "topics.readonly", "student-submissions.students.readonly",
+].map((scope) => "https://www.googleapis.com/auth/classroom." + scope);
+const FULL = [BASIC, ...CLASSROOM].join(" ");
+
+/** A loopback Google and GitHub. An authorization code is just the profile,
+ *  with any token response fields under `tokens`. */
 export async function mockOAuth() {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const idToken = (claims) => {
@@ -29,7 +38,13 @@ export async function mockOAuth() {
         jwks_uri: "https://accounts.google.com/jwks",
       }),
       "/jwks": () => ({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "test", use: "sig", alg: "RS256" }] }),
-      "/token": () => ({ access_token: "test", token_type: "Bearer", expires_in: 300, id_token: idToken(profile()) }),
+      "/token": () => {
+        const { tokens, ...claims } = profile();
+        return {
+          access_token: randomUUID(), refresh_token: randomUUID(), scope: BASIC,
+          token_type: "Bearer", expires_in: 300, id_token: idToken(claims), ...tokens,
+        };
+      },
       "/login/oauth/access_token": () => ({ access_token: b64(profile()), token_type: "bearer" }),
       "/user": () => JSON.parse(Buffer.from(req.headers.authorization.split(" ")[1], "base64url")),
     };
@@ -106,6 +121,20 @@ export async function checkOAuthLinking({ db, origin, userIds }) {
     assert.equal(await browser.status(), 200);
     return browser;
   };
+  // Hold the account's row while `start` runs into it, apply `change`, let go.
+  const whileLocked = (userId, start, change) => db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    const result = start();
+    for (let i = 0; i < 50; i++) {
+      const [{ waiting }] = await tx.$queryRaw`
+        SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (waiting) break;
+      await delay(50);
+    }
+    await change(tx);
+    return { result };
+  }, { timeout: 15000 });
   const failures = [];
   const check = async (name, run) => {
     await run().catch((e) => failures.push(name + ": " + e.message));
@@ -165,6 +194,96 @@ export async function checkOAuthLinking({ db, origin, userIds }) {
     assert.equal(await browser.status(), 200);
     assert.equal(await elsewhere.status(), 401);
     assert.equal((await find(email)).passwordHash, null);
+  });
+
+  await check("simultaneous first sign-ins hand over once", async () => {
+    for (let i = 0; i < 5; i++) {
+      const email = address();
+      await register(email);
+      const identity = google(email);
+      const browsers = [client(origin), client(origin)];
+      const errors = await Promise.all(browsers.map((b) => b.oauth("google", identity)));
+      assert.deepEqual(errors, [null, null]);
+      assert.deepEqual(await Promise.all(browsers.map((b) => b.status())), [200, 200]);
+      const user = await find(email);
+      assert.equal(user.accounts.length, 1);
+      assert.equal(user.notifications.length, 1);
+      assert.equal(await db.accountChange.count({ where: { targetId: user.id } }), 1);
+    }
+  });
+
+  await check("refuse a sign-in whose linked identity was removed", async () => {
+    const email = address();
+    const other = github(address());
+    await (await register(email)).oauth("github", other);
+    const { id } = await find(email);
+    const browser = client(origin);
+    const { result } = await whileLocked(id, () => browser.oauth("github", other), async (tx) => {
+      await tx.account.deleteMany({ where: { userId: id } });
+      await tx.user.update({ where: { id }, data: { emailVerified: new Date() } });
+    });
+    assert.equal(await result, "Callback");
+    assert.equal(await browser.status(), 307);
+  });
+
+  await check("refuse a link from a session that is no longer current", async () => {
+    const email = address();
+    const browser = await register(email);
+    const { id } = await find(email);
+    const { result } = await whileLocked(id, () => browser.oauth("google", google(address())), (tx) =>
+      tx.user.update({ where: { id }, data: { emailVerified: new Date() } }));
+    assert.equal(await result, "Callback");
+    assert.equal(await browser.status(), 401);
+    assert.equal((await find(email)).accounts.length, 0);
+  });
+
+  await check("an identity linked before this rule is handed over on return", async () => {
+    const email = address();
+    const earlier = await register(email);
+    const { id } = await find(email);
+    const identity = google(email);
+    await db.account.create({ data: { userId: id, type: "oauth", provider: "google", providerAccountId: identity.sub } });
+    await earlier.oauth("github", github(address()));
+    const owner = client(origin);
+    assert.equal(await owner.oauth("google", identity), null);
+    assert.equal(await owner.status(), 200);
+    assert.equal(await earlier.status(), 401);
+    const user = await find(email);
+    assert.equal(user.passwordHash, null);
+    assert.ok(user.emailVerified);
+    assert.deepEqual(user.accounts.map((a) => a.providerAccountId), [identity.sub]);
+    assert.equal(user.notifications.length, 1);
+  });
+
+  await check("Classroom access survives later sign-ins", async () => {
+    const email = address();
+    const browser = client(origin);
+    const identity = google(email);
+    const signIn = async (tokens) => {
+      assert.equal(await browser.oauth("google", { ...identity, tokens }), null);
+      const [account, ...rest] = (await find(email)).accounts;
+      assert.equal(rest.length, 0);
+      return account;
+    };
+    await signIn();
+    const connected = await signIn({ scope: FULL, refresh_token: "connected" });
+    assert.equal(connected.scope, FULL);
+    assert.equal(connected.refresh_token, "connected");
+    assert.deepEqual(await signIn(), connected, "a basic sign-in keeps the wider grant");
+    const renewed = await signIn({ scope: FULL, access_token: "renewed", refresh_token: null });
+    assert.equal(renewed.access_token, "renewed");
+    assert.equal(renewed.refresh_token, "connected");
+  });
+
+  await check("handover of a separate Classroom identity", async () => {
+    const email = address();
+    const browser = await register(email);
+    await browser.oauth("google", google(address(), { tokens: { scope: FULL } }));
+    const owner = client(origin);
+    assert.equal(await owner.oauth("google", google(email)), null);
+    const user = await find(email);
+    assert.equal(user.accounts.length, 1);
+    assert.match(user.notifications[0].body, /connect .*Classroom again/i);
   });
 
   await check("roster placeholder", async () => {
@@ -243,6 +362,36 @@ export async function checkOAuthLinking({ db, origin, userIds }) {
     assert.equal(user.accounts.length, 0, "a suspended session cannot link");
     assert.ok(user.passwordHash);
     assert.equal(user.emailVerified, null);
+  });
+
+  await check("login page signs in the visitor, not whoever was signed in", async () => {
+    const [first, second] = [address(), address()];
+    const earlier = await register(first);
+    const placeholder = await db.user.create({ data: { email: second } });
+    const browser = await chromium.launch({ channel: "chrome" });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(8000);
+      await page.context().addCookies([{ name: "next-auth.session-token", value: earlier.jar.get("next-auth.session-token"), url: origin }]);
+      await page.route("https://accounts.google.com/**", (route) => {
+        const asked = new URL(route.request().url()).searchParams;
+        const query = new URLSearchParams({ code: JSON.stringify(google(second)), state: asked.get("state") });
+        return route.fulfill({
+          contentType: "text/html",
+          body: "<script>location = " + JSON.stringify(asked.get("redirect_uri") + "?" + query) + "</script>",
+        });
+      });
+      await page.goto(origin + "/login");
+      await page.getByText(/replaces any password, other linked sign-ins/).waitFor();
+      await page.getByRole("button", { name: "Continue with Google" }).click();
+      await page.waitForURL(origin + "/dashboard");
+      const { user } = await page.evaluate(() => fetch("/api/auth/session").then((r) => r.json()));
+      assert.equal((await find(first)).accounts.length, 0);
+      assert.equal((await find(second)).accounts.length, 1);
+      assert.equal(user.id, placeholder.id);
+    } finally {
+      await browser.close();
+    }
   });
 
   await check("login page", async () => {

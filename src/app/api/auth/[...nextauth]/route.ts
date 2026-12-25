@@ -1,9 +1,9 @@
 import NextAuth from "next-auth";
-import { authOptions, decodeActiveSession } from "@/lib/auth";
+import type { NextRequest } from "next/server";
+import { authOptionsForRequest } from "@/lib/auth";
 
-const handler = NextAuth({
-  ...authOptions,
-  jwt: { decode: decodeActiveSession },
-});
+function handler(req: NextRequest, context: { params: { nextauth: string[] } }) {
+  return NextAuth(req, context, authOptionsForRequest());
+}
 
 export { handler as GET, handler as POST };

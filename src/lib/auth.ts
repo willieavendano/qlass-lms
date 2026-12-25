@@ -6,8 +6,13 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { rateLimit } from "@/lib/ratelimit";
-import { assertsVerifiedEmail, linkSignInAccount } from "@/lib/account-linking";
+import {
+  assertsVerifiedEmail,
+  completeOAuthSignIn,
+  linkSignInAccount,
+} from "@/lib/account-linking";
 import { SystemRole } from "@prisma/client";
+import type { AdapterAccount } from "next-auth/adapters";
 import { decode, type JWT, type JWTDecodeParams } from "next-auth/jwt";
 
 declare module "next-auth" {
@@ -38,7 +43,7 @@ declare module "next-auth/jwt" {
 export const authOptions: NextAuthOptions = {
   adapter: {
     ...PrismaAdapter(prisma),
-    linkAccount: linkSignInAccount,
+    linkAccount: (account: AdapterAccount) => linkSignInAccount(account),
   } as NextAuthOptions["adapter"],
   session: { strategy: "jwt" },
   pages: {
@@ -143,11 +148,16 @@ export const authOptions: NextAuthOptions = {
     // token is revoked (see syncTokenWithDatabase).
     async jwt({ token, user, account }) {
       if (user?.id) token.id = user.id;
-      // Linking may just have verified the address, after NextAuth loaded `user`.
-      if (account?.type === "oauth") return syncTokenWithDatabase(token, true);
-      // Pin a password session to the state its password was checked against, so
-      // a login already in flight cannot outlive that password's removal.
-      if (user) token.emailVerifiedAt = user.emailVerified?.getTime() ?? 0;
+      // Pin a new session to the state its credential was checked against, so
+      // it is refused if that credential has since been removed.
+      if (user) {
+        const current =
+          account?.type === "oauth"
+            ? await completeOAuthSignIn(account, user.id)
+            : user;
+        if (!current) throw new SessionRevokedError("sign-in no longer linked");
+        token.emailVerifiedAt = current.emailVerified?.getTime() ?? 0;
+      }
       return syncTokenWithDatabase(token);
     },
     async session({ session, token }) {
@@ -175,13 +185,9 @@ export class SessionRevokedError extends Error {
 /**
  * Re-derive identity-bearing claims (id, systemRole) from the database.
  * Never trusts a systemRole already on the token. A session that began before
- * the account's address was verified is revoked; `isNewOAuthSession` records
- * the current state instead of comparing it.
+ * the account's address was verified is revoked.
  */
-export async function syncTokenWithDatabase(
-  token: JWT,
-  isNewOAuthSession = false
-): Promise<JWT> {
+export async function syncTokenWithDatabase(token: JWT): Promise<JWT> {
   const select = {
     id: true,
     systemRole: true,
@@ -199,7 +205,7 @@ export async function syncTokenWithDatabase(
   if (!dbUser) throw new SessionRevokedError("user not found");
   if (dbUser.suspended) throw new SessionRevokedError("user suspended");
   const emailVerifiedAt = dbUser.emailVerified?.getTime() ?? 0;
-  if (!isNewOAuthSession && (token.emailVerifiedAt ?? 0) !== emailVerifiedAt) {
+  if ((token.emailVerifiedAt ?? 0) !== emailVerifiedAt) {
     throw new SessionRevokedError("address verified since sign-in");
   }
   return {
@@ -207,6 +213,24 @@ export async function syncTokenWithDatabase(
     id: dbUser.id,
     systemRole: dbUser.systemRole,
     emailVerifiedAt,
+  };
+}
+
+/**
+ * Options for one request to the NextAuth route: linking has to know which
+ * session, if any, the request was made with.
+ */
+export function authOptionsForRequest(): NextAuthOptions {
+  let session: JWT | null = null;
+  return {
+    ...authOptions,
+    adapter: {
+      ...authOptions.adapter,
+      linkAccount: (account: AdapterAccount) => linkSignInAccount(account, session),
+    } as NextAuthOptions["adapter"],
+    jwt: {
+      decode: async (params) => (session = await decodeActiveSession(params)),
+    },
   };
 }
 

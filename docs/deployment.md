@@ -94,13 +94,21 @@ Registration does not verify email addresses, so an account's address is unprove
 
 Name, class memberships and posts are kept. Roster placeholders have nothing to remove and are simply claimed. Connecting a Google account with a *different* address (for Classroom import) changes none of this. A new Google identity whose address is not verified is refused.
 
-There is no password reset, so these users must keep using Google. Keep the Google provider configured once people rely on it.
+A second Google account that was connected only for Classroom import is removed too, and the notice says to connect Classroom again.
 
-Accounts linked to Google before this behaviour existed are not changed. To count the ones that still have a password from before their address was proven, run:
+**Review after a handover.** Whoever used the account earlier may have shaped what it can reach. Find handovers in `AccountChange` (rows where `actorId` equals `targetId`), then check the account's system role, its class memberships and class roles, and any co-teachers added to its classes.
+
+**Keep Google configured.** There is no password reset. If Google sign-in is later removed from an instance, handed-over users have no way in and no self-service recovery.
+
+Accounts linked to Google before this behaviour existed are handed over the next time they sign in with a verified Google account for the same address. Until then their earlier credentials keep working. To estimate how many are waiting, run this query. The result is an upper bound: it also counts people who only connected a Google account with a different address.
 
 ```sql
-SELECT count(DISTINCT u.id) FROM "User" u JOIN "Account" a ON a."userId" = u.id
-WHERE a.provider = 'google' AND u."passwordHash" IS NOT NULL AND u."emailVerified" IS NULL;
+SELECT count(*) FROM "User" u
+WHERE u."emailVerified" IS NULL
+  AND EXISTS (SELECT 1 FROM "Account" a WHERE a."userId" = u.id AND a.provider = 'google')
+  AND (u."passwordHash" IS NOT NULL
+    OR (SELECT count(*) FROM "Account" a WHERE a."userId" = u.id) > 1
+    OR EXISTS (SELECT 1 FROM "UserAiSetting" s WHERE s."userId" = u.id));
 ```
 
 ## Production database policy

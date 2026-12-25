@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
+  $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(db),
+  $queryRaw: vi.fn(),
   account: { findUnique: vi.fn() },
   user: {
     findUnique: vi.fn(),
@@ -193,15 +195,30 @@ describe("sessions from before the address was verified", () => {
   });
 
   it("do not include the session issued by the sign-in that verified it", async () => {
-    db.user.findUnique.mockResolvedValue({ ...user, emailVerified: verified });
+    db.user.findUnique.mockResolvedValue({ ...user, email: "a@example.invalid", emailVerified: verified });
+    db.account.findUnique.mockResolvedValue({ id: "acc1", userId: "u1" });
     const issued = await jwt({
       token: {},
       user: { ...user, emailVerified: null },
-      account: { type: "oauth" },
+      account: { type: "oauth", provider: "github", providerAccountId: "g1" },
     } as never);
     expect(await syncTokenWithDatabase(issued)).toMatchObject({ id: "u1" });
     const token = await encode({ secret: "test", token: issued });
     expect(await decodeActiveSession({ secret: "test", token })).toMatchObject({ id: "u1" });
+  });
+
+  it("are not issued to an identity that is no longer linked", async () => {
+    db.user.findUnique.mockResolvedValue({ ...user, email: "a@example.invalid", emailVerified: verified });
+    for (const linked of [null, { id: "acc1", userId: "u2" }]) {
+      db.account.findUnique.mockResolvedValue(linked);
+      await expect(
+        jwt({
+          token: {},
+          user,
+          account: { type: "oauth", provider: "github", providerAccountId: "g1" },
+        } as never)
+      ).rejects.toBeInstanceOf(SessionRevokedError);
+    }
   });
 
   it("include a password login that was in flight at the time", async () => {

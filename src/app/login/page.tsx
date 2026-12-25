@@ -1,6 +1,6 @@
 "use client";
 
-import { getProviders, signIn } from "next-auth/react";
+import { getProviders, signIn, signOut } from "next-auth/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -35,6 +35,19 @@ export default function LoginPage() {
       .then((providers) => setGoogleEnabled(Boolean(providers?.google)))
       .catch(() => {});
   }, []);
+
+  async function continueWithGoogle() {
+    setLoading(true);
+    try {
+      // NextAuth links a new identity to whoever is signed in. On this page
+      // that may be the last person to use this browser, so sign them out.
+      await signOut({ redirect: false });
+      await signIn("google", { callbackUrl });
+    } catch {
+      setError("Could not start Google sign-in. Try again.");
+      setLoading(false);
+    }
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -97,13 +110,21 @@ export default function LoginPage() {
             </Button>
           </form>
           {googleEnabled && (
-            <Button
-              variant="outline"
-              className="mt-3 w-full"
-              onClick={() => signIn("google", { callbackUrl })}
-            >
-              Continue with Google
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                className="mt-3 w-full"
+                disabled={loading}
+                onClick={continueWithGoogle}
+              >
+                Continue with Google
+              </Button>
+              <p className="mt-2 text-center text-xs text-slate-500">
+                The first time you do this, Google replaces any password, other
+                linked sign-ins and saved AI provider settings on the account
+                with the same email.
+              </p>
+            </>
           )}
           <p className="mt-4 text-center text-sm text-slate-600 dark:text-slate-400">
             No account?{" "}
