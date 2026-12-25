@@ -1,9 +1,9 @@
 "use client";
 
-import { signIn } from "next-auth/react";
+import { getProviders, signIn } from "next-auth/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GraduationCap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,8 +21,20 @@ export default function LoginPage() {
   const params = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(
+    params.get("error")
+      ? "That sign-in was refused. Try the method you used before, or ask your administrator."
+      : ""
+  );
   const [loading, setLoading] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const callbackUrl = params.get("callbackUrl") ?? "/dashboard";
+
+  useEffect(() => {
+    getProviders()
+      .then((providers) => setGoogleEnabled(Boolean(providers?.google)))
+      .catch(() => {});
+  }, []);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -38,7 +50,7 @@ export default function LoginPage() {
       setError("Invalid email or password");
       return;
     }
-    router.push(params.get("callbackUrl") ?? "/dashboard");
+    router.push(callbackUrl);
   }
 
   return (
@@ -84,6 +96,15 @@ export default function LoginPage() {
               {loading ? "Signing in…" : "Sign in"}
             </Button>
           </form>
+          {googleEnabled && (
+            <Button
+              variant="outline"
+              className="mt-3 w-full"
+              onClick={() => signIn("google", { callbackUrl })}
+            >
+              Continue with Google
+            </Button>
+          )}
           <p className="mt-4 text-center text-sm text-slate-600 dark:text-slate-400">
             No account?{" "}
             <Link href="/register" className="text-teal-700 hover:underline dark:text-teal-400">

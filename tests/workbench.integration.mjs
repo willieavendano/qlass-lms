@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { checkAccountDeletion } from "./account-deletion-flow.mjs";
 import { checkCurriculum } from "./curriculum-flow.mjs";
 import { checkExport } from "./export-flow.mjs";
+import { checkOAuthLinking, mockOAuth } from "./oauth-linking-flow.mjs";
 import { checkRecords } from "./records-flow.mjs";
 import { checkWorker, mockProvider } from "./worker-flow.mjs";
 import { checkTeacherFlow } from "./teacher-flow.mjs";
@@ -31,9 +32,12 @@ test("teacher review → private save → release → submission → returned gr
   const origin = "http://127.0.0.1:34817";
   const provider = await mockProvider();
   t.after(provider.stop);
+  const oauth = await mockOAuth();
+  t.after(oauth.stop);
   const server = spawn(process.execPath, [".next/standalone/server.js"], {
     env: {
       ...provider.env,
+      ...oauth.env,
       PATH: process.env.PATH, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
       PORT: "34817", NEXTAUTH_URL: origin, NEXTAUTH_SECRET: secret,
       DATABASE_URL: url.href, DIRECT_URL: url.href, STORAGE_PROVIDER: "local", UPLOAD_DIR: uploadDir,
@@ -159,6 +163,7 @@ test("teacher review → private save → release → submission → returned gr
   await checkExport({ teach, learn, builds, uploadDir, drafts });
   await checkRecords({ db, admin, teach, learn, origin, student });
   await checkAccountDeletion({ db, actor });
+  await checkOAuthLinking({ db, origin, userIds });
   const release = { updatedAt: hidden.post.updatedAt, publish: true };
   await learn(hiddenPath, "PATCH", release, 403);
   await teach(hiddenPath, "PATCH", release);

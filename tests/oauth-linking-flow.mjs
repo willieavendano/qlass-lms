@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { createSign, generateKeyPairSync, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+/** A loopback Google and GitHub. An authorization code is just the profile. */
+export async function mockOAuth() {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const idToken = (claims) => {
+    const now = Math.floor(Date.now() / 1000);
+    const body = b64({ alg: "RS256", kid: "test" }) + "." + b64({
+      iss: "https://accounts.google.com", aud: "google-test", iat: now, exp: now + 300, ...claims,
+    });
+    return body + "." + createSign("RSA-SHA256").update(body).sign(privateKey, "base64url");
+  };
+  const service = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const profile = () => JSON.parse(new URLSearchParams(body).get("code"));
+    const routes = {
+      "/.well-known/openid-configuration": () => ({
+        issuer: "https://accounts.google.com",
+        authorization_endpoint: "https://accounts.google.com/authorize",
+        token_endpoint: "https://accounts.google.com/token",
+        jwks_uri: "https://accounts.google.com/jwks",
+      }),
+      "/jwks": () => ({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "test", use: "sig", alg: "RS256" }] }),
+      "/token": () => ({ access_token: "test", token_type: "Bearer", expires_in: 300, id_token: idToken(profile()) }),
+      "/login/oauth/access_token": () => ({ access_token: b64(profile()), token_type: "bearer" }),
+      "/user": () => JSON.parse(Buffer.from(req.headers.authorization.split(" ")[1], "base64url")),
+    };
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(routes[req.url]()));
+  });
+  service.listen(0, "127.0.0.1");
+  await once(service, "listening");
+  return {
+    stop: () => service.close(),
+    env: {
+      NODE_OPTIONS: "--require " + JSON.stringify(fileURLToPath(new URL("oauth-redirect.cjs", import.meta.url))),
+      OAUTH_MOCK_ORIGIN: "http://127.0.0.1:" + service.address().port,
+      GOOGLE_CLIENT_ID: "google-test", GOOGLE_CLIENT_SECRET: "test",
+      GITHUB_ID: "github-test", GITHUB_SECRET: "test",
+    },
+  };
+}
+
+/** A cookie jar driving the real NextAuth endpoints. */
+function client(origin) {
+  const jar = new Map();
+  const send = async (path, form, headers) => {
+    const res = await fetch(origin + "/api" + path, {
+      method: form ? "POST" : "GET", redirect: "manual",
+      headers: { cookie: [...jar].map((pair) => pair.join("=")).join("; "), ...headers },
+      body: form && new URLSearchParams(form),
+    });
+    for (const cookie of res.headers.getSetCookie()) {
+      const [, name, value] = cookie.match(/^([^=]+)=([^;]*)/);
+      if (value) jar.set(name, value); else jar.delete(name);
+    }
+    return res;
+  };
+  const start = async (path, form) => {
+    const { csrfToken } = await (await send("/auth/csrf")).json();
+    return new URL((await send(path, { ...form, csrfToken })).headers.get("location"));
+  };
+  const error = (res) => new URL(res.headers.get("location"), origin).searchParams.get("error");
+  return {
+    // 401: the server refused the cookie. 307: no cookie, sent to sign in.
+    status: async () => (await send("/notifications")).status,
+    get: async (path) => (await send(path)).json(),
+    copyTo: (other) => jar.forEach((value, name) => other.jar.set(name, value)),
+    jar,
+    password: async (email, password) => (await start("/auth/callback/credentials", { email, password })).searchParams.get("error"),
+    oauth: async (provider, profile) => {
+      const authorize = await start("/auth/signin/" + provider);
+      const query = new URLSearchParams({ code: JSON.stringify(profile), state: authorize.searchParams.get("state") });
+      return error(await send("/auth/callback/" + provider + "?" + query));
+    },
+  };
+}
+
+export async function checkOAuthLinking({ db, origin, userIds }) {
+  const password = randomUUID();
+  const address = () => randomUUID() + "@example.invalid";
+  const google = (email, extra) => ({ sub: randomUUID(), name: "Owner", email, email_verified: true, ...extra });
+  const github = (email) => ({ id: randomUUID(), login: "test", email });
+  const find = async (email) => {
+    const user = await db.user.findUnique({ where: { email }, include: { accounts: true, aiSetting: true, notifications: true, memberships: true } });
+    if (user) userIds.push(user.id);
+    return user;
+  };
+  const register = async (email) => {
+    const res = await fetch(origin + "/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": randomUUID() },
+      body: JSON.stringify({ name: "First", email, password }),
+    });
+    assert.equal(res.status, 201);
+    const browser = client(origin);
+    assert.equal(await browser.password(email, password), null);
+    assert.equal(await browser.status(), 200);
+    return browser;
+  };
+  const failures = [];
+  const check = async (name, run) => {
+    await run().catch((e) => failures.push(name + ": " + e.message));
+  };
+
+  await check("handover", async () => {
+    const email = address();
+    const earlier = await register(email);
+    assert.equal(await earlier.oauth("google", google(address())), null);
+    assert.equal(await earlier.oauth("github", github(address())), null);
+    const before = await find(email);
+    assert.equal(before.accounts.length, 2);
+    assert.ok(before.passwordHash, "connecting a different address keeps the password");
+    await db.userAiSetting.create({ data: { userId: before.id, provider: "openai", apiKeyEnc: "test" } });
+
+    const owner = client(origin);
+    const identity = google(email);
+    assert.equal(await owner.oauth("google", identity), null);
+    assert.equal(await owner.status(), 200);
+    // Try every way back in before asserting, so one failure can't hide another.
+    const retry = client(origin);
+    const relink = client(origin);
+    earlier.copyTo(relink);
+    const seen = { session: await earlier.status(), password: await retry.password(email, password), signedIn: await retry.status() };
+    const another = address();
+    await relink.oauth("google", google(another));
+    await find(another); // register its new user for cleanup
+    const after = await find(email);
+    assert.deepEqual(seen, { session: 401, password: "CredentialsSignin", signedIn: 307 });
+    assert.equal(after.id, before.id);
+    assert.equal(after.passwordHash, null);
+    assert.ok(after.emailVerified);
+    assert.equal(after.aiSetting, null);
+    assert.deepEqual(after.accounts.map((a) => a.providerAccountId), [identity.sub], "a revoked session cannot link");
+
+    const { notifications } = await owner.get("/notifications");
+    assert.equal(notifications.length, 1);
+    assert.match(notifications[0].body, /password/);
+    const [audit, ...rest] = await db.accountChange.findMany({ where: { targetId: before.id } });
+    assert.equal(rest.length, 0);
+    assert.equal(audit.actorId, before.id);
+    assert.doesNotMatch(JSON.stringify(audit), /example\.invalid/);
+
+    const returning = client(origin);
+    assert.equal(await returning.oauth("google", identity), null);
+    assert.equal(await returning.status(), 200);
+    assert.equal(await owner.status(), 200, "signing in again does not end other sessions");
+    assert.equal((await find(email)).notifications.length, 1, "the notice is sent once");
+  });
+
+  await check("linking the same address while signed in", async () => {
+    const email = address();
+    const browser = await register(email);
+    const elsewhere = client(origin);
+    await elsewhere.password(email, password);
+    assert.equal(await browser.oauth("google", google(email)), null);
+    assert.equal(await browser.status(), 200);
+    assert.equal(await elsewhere.status(), 401);
+    assert.equal((await find(email)).passwordHash, null);
+  });
+
+  await check("roster placeholder", async () => {
+    const email = address();
+    const teacher = await db.user.create({ data: { email: address() } });
+    userIds.push(teacher.id);
+    const created = await db.user.create({ data: { email } });
+    const course = await db.class.create({ data: {
+      name: "Roster", joinCode: randomUUID(), ownerId: teacher.id, memberships: { create: { userId: created.id, role: "STUDENT" } },
+    } });
+    try {
+      const browser = client(origin);
+      assert.equal(await browser.oauth("google", google(email)), null);
+      assert.equal(await browser.status(), 200);
+      const user = await find(email);
+      assert.equal(user.id, created.id);
+      assert.equal(user.memberships.length, 1);
+      assert.equal(user.notifications.length, 0);
+      assert.ok(user.emailVerified);
+    } finally {
+      await db.class.delete({ where: { id: course.id } });
+    }
+  });
+
+  await check("new Google user", async () => {
+    const email = address();
+    const browser = client(origin);
+    assert.equal(await browser.oauth("google", google(email)), null);
+    assert.equal(await browser.status(), 200);
+    const user = await find(email);
+    assert.ok(user.emailVerified);
+    assert.equal(user.notifications.length, 0);
+  });
+
+  await check("unverified Google address", async () => {
+    const email = address();
+    await register(email);
+    for (const claim of [false, undefined, "false"]) {
+      const browser = client(origin);
+      assert.equal(await browser.oauth("google", google(email, { email_verified: claim })), "AccessDenied");
+      assert.equal(await browser.status(), 307);
+    }
+    const user = await find(email);
+    assert.equal(user.accounts.length, 0);
+    assert.ok(user.passwordHash);
+    const unknown = address();
+    await client(origin).oauth("google", google(unknown, { email_verified: false }));
+    assert.equal(await find(unknown), null);
+  });
+
+  await check("GitHub with an existing address", async () => {
+    const email = address();
+    await register(email);
+    const browser = client(origin);
+    assert.equal(await browser.oauth("github", github(email)), "OAuthAccountNotLinked");
+    assert.equal(await browser.status(), 307);
+    assert.equal((await find(email)).accounts.length, 0);
+  });
+
+  await check("suspended account", async () => {
+    const email = address();
+    const session = await register(email);
+    await db.user.update({ where: { email }, data: { suspended: true } });
+    const browser = client(origin);
+    assert.equal(await browser.oauth("google", google(email)), "AccessDenied");
+    assert.equal(await browser.status(), 307);
+    assert.equal(await session.status(), 401);
+    // The refused cookie is ignored: another address becomes its own new user.
+    const another = address();
+    await session.oauth("google", google(another));
+    const user = await find(email);
+    const separate = await find(another);
+    assert.equal((await session.get("/auth/session")).user.id, separate.id);
+    assert.notEqual(separate.id, user.id);
+    assert.equal(separate.systemRole, "STUDENT");
+    assert.equal(user.accounts.length, 0, "a suspended session cannot link");
+    assert.ok(user.passwordHash);
+    assert.equal(user.emailVerified, null);
+  });
+
+  await check("login page", async () => {
+    const browser = await chromium.launch({ channel: "chrome" });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(8000);
+      await page.goto(origin + "/login?error=AccessDenied");
+      await page.getByRole("alert").filter({ hasText: /sign-in was refused/i }).waitFor();
+      await page.route("https://accounts.google.com/**", (route) => route.fulfill({ body: "Google" }));
+      await page.getByRole("button", { name: "Continue with Google" }).click();
+      await page.waitForURL("https://accounts.google.com/**");
+    } finally {
+      await browser.close();
+    }
+  });
+
+  assert.deepEqual(failures, []);
+}

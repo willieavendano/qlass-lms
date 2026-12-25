@@ -83,6 +83,26 @@ Set `CRON_SECRET` in the app environment and schedule the call once a day
 idempotent per day: it only emails unread notifications created since each
 user's last digest.
 
+## Google sign-in and existing accounts
+
+Registration does not verify email addresses, so an account's address is unproven until Google confirms it. The first time someone signs in with Google using a verified address that matches an existing account (or connects that Google account while signed in), Qlass:
+
+- marks the address as verified and links the Google identity;
+- removes the account's password, other linked sign-ins and saved AI provider settings;
+- signs out every earlier session; and
+- if anything was removed, writes an `AccountChange` row and notifies the account owner.
+
+Name, class memberships and posts are kept. Roster placeholders have nothing to remove and are simply claimed. Connecting a Google account with a *different* address (for Classroom import) changes none of this. A new Google identity whose address is not verified is refused.
+
+There is no password reset, so these users must keep using Google. Keep the Google provider configured once people rely on it.
+
+Accounts linked to Google before this behaviour existed are not changed. To count the ones that still have a password from before their address was proven, run:
+
+```sql
+SELECT count(DISTINCT u.id) FROM "User" u JOIN "Account" a ON a."userId" = u.id
+WHERE a.provider = 'google' AND u."passwordHash" IS NOT NULL AND u."emailVerified" IS NULL;
+```
+
 ## Production database policy
 
 Local prototyping can use:
