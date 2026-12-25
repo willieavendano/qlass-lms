@@ -163,7 +163,7 @@ test("teacher review → private save → release → submission → returned gr
   await checkExport({ teach, learn, builds, uploadDir, drafts });
   await checkRecords({ db, admin, teach, learn, origin, student });
   await checkAccountDeletion({ db, actor });
-  await checkOAuthLinking({ db, origin, userIds });
+  await checkOAuthLinking({ db, origin, userIds, oauth });
   const release = { updatedAt: hidden.post.updatedAt, publish: true };
   await learn(hiddenPath, "PATCH", release, 403);
   await teach(hiddenPath, "PATCH", release);

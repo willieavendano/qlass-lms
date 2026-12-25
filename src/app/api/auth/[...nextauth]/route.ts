@@ -11,8 +11,10 @@ import {
 async function handler(req: NextRequest, context: { params: { nextauth: string[] } }) {
   const path = context.params.nextauth;
   if (path[0] === "callback") {
-    const options = authOptionsForRequest({ linkTo: await readLinkIntent(req) });
-    const res: Response = await NextAuth(req, context, options);
+    // The intent is for Google; NextAuth's state cookie does not say which
+    // provider an attempt was started with.
+    const linkTo = path[1] === "google" ? await readLinkIntent(req) : null;
+    const res: Response = await NextAuth(req, context, authOptionsForRequest({ linkTo }));
     clearLinkIntent(req, res);
     return res;
   }

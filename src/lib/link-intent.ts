@@ -15,7 +15,8 @@ const COOKIE = "qlass.link-intent";
 const MAX_AGE = 15 * 60; // as long as NextAuth's own state cookie
 const STATE = /^((?:__Secure-)?next-auth\.state)=([^;]+)/;
 
-const secret = () => process.env.NEXTAUTH_SECRET ?? "";
+// As NextAuth resolves it. Encoding throws if this is empty.
+const secret = () => process.env.NEXTAUTH_SECRET ?? process.env.AUTH_SECRET ?? "";
 const digest = (state: string) => createHash("sha256").update(state).digest("hex");
 
 function setCookie(res: Response, value: string, maxAge: number, secure: boolean) {

@@ -1,4 +1,5 @@
 import { google, classroom_v1, drive_v3 } from "googleapis";
+import { isSpentGrant } from "@/lib/account-linking";
 import { prisma } from "@/lib/db";
 
 /**
@@ -43,10 +44,11 @@ export class GoogleNotConnectedError extends Error {
  */
 export async function getGoogleAccount(userId: string) {
   // The sign-in identity and the one connected for Classroom may differ.
-  const accounts = await prisma.account.findMany({
+  const linked = await prisma.account.findMany({
     where: { userId, provider: "google", access_token: { not: null } },
     orderBy: { id: "desc" },
   });
+  const accounts = linked.filter((account) => !isSpentGrant(account));
   if (accounts.length === 0) {
     throw new GoogleNotConnectedError("not_connected");
   }
@@ -61,27 +63,11 @@ export async function getGoogleAccount(userId: string) {
 }
 
 /**
- * If Google answered that the stored grant is no longer valid, forget it, so
- * the user is asked to connect again and any new grant is accepted. Returns
- * whether it was forgotten.
- */
-export async function forgetRevokedGrant(userId: string, error: unknown): Promise<boolean> {
-  const { response } = (error ?? {}) as { response?: { data?: { error?: unknown } } };
-  if (response?.data?.error !== "invalid_grant") return false;
-  const { id } = await getGoogleAccount(userId);
-  await prisma.account.update({
-    where: { id },
-    data: { access_token: null, refresh_token: null, expires_at: null, scope: null },
-  });
-  return true;
-}
-
-/**
  * Build an OAuth2 client seeded with the user's stored tokens. googleapis
  * auto-refreshes the access token when it expires (a refresh_token is present);
  * the "tokens" listener persists any refreshed credentials back to the Account.
  */
-async function getOAuthClient(userId: string) {
+async function getOAuthConnection(userId: string) {
   const account = await getGoogleAccount(userId);
   const oauth2 = new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
@@ -111,17 +97,38 @@ async function getOAuthClient(userId: string) {
       })
       .catch(() => {});
   });
-  return oauth2;
+  return { auth: oauth2, account };
+}
+
+/**
+ * A Classroom client, and a way to forget the grant it used. If `error` says
+ * Google revoked that grant, forgetting it means the user is asked to connect
+ * again and any new grant is accepted. Returns whether it was forgotten; a
+ * grant stored since the client was built is left alone.
+ */
+export async function openClassroom(userId: string) {
+  const { auth, account } = await getOAuthConnection(userId);
+  return {
+    classroom: google.classroom({ version: "v1", auth }),
+    async forgetRevokedGrant(error: unknown): Promise<boolean> {
+      const { response } = (error ?? {}) as { response?: { data?: { error?: unknown } } };
+      if (response?.data?.error !== "invalid_grant") return false;
+      const { count } = await prisma.account.updateMany({
+        where: { id: account.id, refresh_token: account.refresh_token },
+        data: { access_token: null, refresh_token: null, expires_at: null, scope: null },
+      });
+      return count > 0;
+    },
+  };
 }
 
 export async function getClassroomClient(
   userId: string
 ): Promise<classroom_v1.Classroom> {
-  const auth = await getOAuthClient(userId);
-  return google.classroom({ version: "v1", auth });
+  return (await openClassroom(userId)).classroom;
 }
 
 export async function getDriveClient(userId: string): Promise<drive_v3.Drive> {
-  const auth = await getOAuthClient(userId);
+  const { auth } = await getOAuthConnection(userId);
   return google.drive({ version: "v3", auth });
 }

@@ -27,6 +27,18 @@ export function requestsClassroom(scope?: string | null): boolean {
   return Boolean(scope?.includes("/auth/classroom."));
 }
 
+/**
+ * Whether a stored grant has run out with nothing to renew it. googleapis stops
+ * using an access token five minutes before it expires.
+ */
+export function isSpentGrant(account: {
+  refresh_token: string | null;
+  expires_at: number | null;
+}): boolean {
+  if (account.refresh_token || !account.expires_at) return false;
+  return account.expires_at * 1000 <= Date.now() + 5 * 60 * 1000;
+}
+
 /** Lock the account so linking, handover and sign-in happen one at a time. */
 async function lockUser(tx: Prisma.TransactionClient, id: string) {
   await tx.$queryRaw`SELECT 1 FROM "User" WHERE id = ${id} FOR UPDATE`;
@@ -90,6 +102,19 @@ export async function linkSignInAccount(
     // Classroom import). That proves nothing about this account's address.
     if (!user.emailVerified && email === user.email.toLowerCase()) {
       await handOverToOwner(tx, userId);
+    } else if (session?.id === userId) {
+      await tx.notification.create({
+        data: {
+          userId,
+          type: NotificationType.SYSTEM,
+          title: "A Google account was linked to your account",
+          body:
+            `${email ?? "A Google account"} was connected while you were signed in. ` +
+            `It can be used for Google Classroom import and to sign in to this ` +
+            `account. If you did not connect it, tell your school's Qlass ` +
+            `administrator.`,
+        },
+      });
     }
     await tx.account.create({ data: account as Prisma.AccountUncheckedCreateInput });
   });
@@ -110,11 +135,14 @@ export async function completeOAuthSignIn(
     const user = await lockUser(tx, userId);
     const linked = await tx.account.findUnique({
       where: { provider_providerAccountId: { provider, providerAccountId } },
-      select: { id: true, userId: true, scope: true },
+      select: { id: true, userId: true, scope: true, refresh_token: true, expires_at: true },
     });
     if (!user || linked?.userId !== userId) return null;
     // NextAuth leaves the tokens of an already linked account as they were.
-    if (provider === "google" && coversScopes(account.scope, linked.scope)) {
+    if (
+      provider === "google" &&
+      (isSpentGrant(linked) || coversScopes(account.scope, linked.scope))
+    ) {
       await tx.account.update({
         where: { id: linked.id },
         data: {
