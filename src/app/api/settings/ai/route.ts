@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
+import { withCurrentSession } from "@/lib/account-linking";
 import { encryptSecret } from "@/lib/crypto";
 
 const schema = z.object({
@@ -42,7 +43,7 @@ export async function PUT(req: Request) {
       );
     }
     const apiKeyEnc = data.apiKey ? encryptSecret(data.apiKey) : undefined;
-    const setting = await prisma.userAiSetting.upsert({
+    const setting = await withCurrentSession(session, (tx) => tx.userAiSetting.upsert({
       where: { userId: session.user.id },
       create: {
         userId: session.user.id,
@@ -57,7 +58,8 @@ export async function PUT(req: Request) {
         baseUrl: data.baseUrl,
         ...(apiKeyEnc ? { apiKeyEnc } : {}),
       },
-    });
+    }));
+    if (!setting) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     return NextResponse.json({
       setting: {
         provider: setting.provider,

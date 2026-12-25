@@ -61,6 +61,22 @@ export async function getGoogleAccount(userId: string) {
 }
 
 /**
+ * If Google answered that the stored grant is no longer valid, forget it, so
+ * the user is asked to connect again and any new grant is accepted. Returns
+ * whether it was forgotten.
+ */
+export async function forgetRevokedGrant(userId: string, error: unknown): Promise<boolean> {
+  const { response } = (error ?? {}) as { response?: { data?: { error?: unknown } } };
+  if (response?.data?.error !== "invalid_grant") return false;
+  const { id } = await getGoogleAccount(userId);
+  await prisma.account.update({
+    where: { id },
+    data: { access_token: null, refresh_token: null, expires_at: null, scope: null },
+  });
+  return true;
+}
+
+/**
  * Build an OAuth2 client seeded with the user's stored tokens. googleapis
  * auto-refreshes the access token when it expires (a refresh_token is present);
  * the "tokens" listener persists any refreshed credentials back to the Account.

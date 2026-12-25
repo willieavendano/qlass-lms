@@ -85,14 +85,16 @@ user's last digest.
 
 ## Google sign-in and existing accounts
 
-Registration does not verify email addresses, so an account's address is unproven until Google confirms it. The first time someone signs in with Google using a verified address that matches an existing account (or connects that Google account while signed in), Qlass:
+Registration does not verify email addresses, so an account's address is unproven until Google confirms it. The first time someone signs in with Google using a verified address that matches an existing account (or, as staff, connects that Google account for Classroom import), Qlass:
 
 - marks the address as verified and links the Google identity;
-- removes the account's password, other linked sign-ins and saved AI provider settings;
+- removes the account's password and other linked sign-ins and, if there were any, its saved AI provider settings;
 - signs out every earlier session; and
 - if anything was removed, writes an `AccountChange` row and notifies the account owner.
 
 Name, class memberships and posts are kept. Roster placeholders have nothing to remove and are simply claimed. Connecting a Google account with a *different* address (for Classroom import) changes none of this. A new Google identity whose address is not verified is refused.
+
+The Classroom connect button, for teachers and admins, is the only thing that links an identity to the account already signed in. Any other Google or GitHub sign-in ignores an open session.
 
 A second Google account that was connected only for Classroom import is removed too, and the notice says to connect Classroom again.
 
@@ -107,8 +109,7 @@ SELECT count(*) FROM "User" u
 WHERE u."emailVerified" IS NULL
   AND EXISTS (SELECT 1 FROM "Account" a WHERE a."userId" = u.id AND a.provider = 'google')
   AND (u."passwordHash" IS NOT NULL
-    OR (SELECT count(*) FROM "Account" a WHERE a."userId" = u.id) > 1
-    OR EXISTS (SELECT 1 FROM "UserAiSetting" s WHERE s."userId" = u.id));
+    OR (SELECT count(*) FROM "Account" a WHERE a."userId" = u.id) > 1);
 ```
 
 ## Production database policy

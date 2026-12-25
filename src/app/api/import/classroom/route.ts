@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { SystemRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
-import { getClassroomClient, GoogleNotConnectedError } from "@/lib/google";
+import {
+  forgetRevokedGrant,
+  getClassroomClient,
+  GoogleNotConnectedError,
+} from "@/lib/google";
 import { isDemoMode, listDemoCourses } from "@/lib/classroom-demo";
 
 /**
@@ -63,7 +67,10 @@ export async function GET() {
         }
         pageToken = data.nextPageToken ?? undefined;
       } while (pageToken);
-    } catch {
+    } catch (e) {
+      if (await forgetRevokedGrant(session.user.id, e).catch(() => false)) {
+        return NextResponse.json({ reason: "not_connected" }, { status: 409 });
+      }
       return NextResponse.json(
         { error: "Failed to list Google Classroom courses" },
         { status: 502 }

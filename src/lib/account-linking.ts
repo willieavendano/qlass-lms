@@ -1,5 +1,5 @@
 import { NotificationType, type Prisma } from "@prisma/client";
-import type { Account } from "next-auth";
+import type { Account, Session } from "next-auth";
 import type { AdapterAccount } from "next-auth/adapters";
 import type { JWT } from "next-auth/jwt";
 import { prisma } from "@/lib/db";
@@ -22,6 +22,11 @@ function verifiedGoogleEmail(account: Pick<Account, "provider" | "id_token">): s
     : null;
 }
 
+/** Whether a grant or request includes Google Classroom access. */
+export function requestsClassroom(scope?: string | null): boolean {
+  return Boolean(scope?.includes("/auth/classroom."));
+}
+
 /** Lock the account so linking, handover and sign-in happen one at a time. */
 async function lockUser(tx: Prisma.TransactionClient, id: string) {
   await tx.$queryRaw`SELECT 1 FROM "User" WHERE id = ${id} FOR UPDATE`;
@@ -30,6 +35,28 @@ async function lockUser(tx: Prisma.TransactionClient, id: string) {
     select: { id: true, email: true, emailVerified: true, suspended: true },
   });
   return user && !user.suspended ? user : null;
+}
+
+/** Whether a session began under the account's present state. */
+function isCurrent(
+  session: { emailVerifiedAt?: number },
+  user: { emailVerified: Date | null }
+): boolean {
+  return (session.emailVerifiedAt ?? 0) === (user.emailVerified?.getTime() ?? 0);
+}
+
+/**
+ * Write something a handover would remove. The session is checked again under
+ * the account lock; returns null, without writing, if it is no longer current.
+ */
+export async function withCurrentSession<T>(
+  session: Session,
+  write: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T | null> {
+  return prisma.$transaction(async (tx) => {
+    const user = await lockUser(tx, session.user.id);
+    return user && isCurrent(session, user) ? write(tx) : null;
+  });
 }
 
 /**
@@ -50,10 +77,7 @@ export async function linkSignInAccount(
   await prisma.$transaction(async (tx) => {
     const user = await lockUser(tx, userId);
     if (!user) throw new Error("Account is not active");
-    if (
-      session?.id === userId &&
-      (session.emailVerifiedAt ?? 0) !== (user.emailVerified?.getTime() ?? 0)
-    ) {
+    if (session?.id === userId && !isCurrent(session, user)) {
       throw new Error("Session is no longer current");
     }
     // A simultaneous sign-in may already have made this link.
@@ -121,8 +145,9 @@ export function coversScopes(granted?: string | null, stored?: string | null): b
 }
 
 /**
- * Remove the ways in, and the stored AI provider settings (whose base URL can
- * receive the owner's prompts), that predate proof of ownership. Setting
+ * Remove the ways in that predate proof of ownership and, if there were any,
+ * the stored AI provider settings (whose base URL can receive the owner's
+ * prompts). Setting
  * emailVerified also revokes earlier sessions: see syncTokenWithDatabase.
  * Ordinary content (name, memberships, posts) is left alone. The caller holds
  * the row lock; `keepAccountId` is the owner's own link, if it already exists.
@@ -147,6 +172,9 @@ async function handOverToOwner(
     data: { passwordHash: null, emailVerified },
   });
   await tx.account.deleteMany({ where: others });
+  // A roster placeholder, a new user or one who only ever used this Google
+  // identity had no other way in, so there is nothing to undo or report.
+  if (!passwordHash && accounts.length === 0) return emailVerified;
   await tx.userAiSetting.deleteMany({ where: { userId } });
 
   const removed = [
@@ -154,9 +182,7 @@ async function handOverToOwner(
     accounts.length > 0 && "other linked sign-ins",
     aiSetting && "saved AI provider settings",
   ].filter(Boolean);
-  // A roster placeholder or a brand-new user had nothing to remove.
-  if (removed.length === 0) return emailVerified;
-  const hadClassroom = accounts.some((a) => a.scope?.includes("/auth/classroom."));
+  const hadClassroom = accounts.some((a) => requestsClassroom(a.scope));
 
   await tx.accountChange.create({
     data: {

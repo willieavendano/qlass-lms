@@ -39,8 +39,8 @@ export default function LoginPage() {
   async function continueWithGoogle() {
     setLoading(true);
     try {
-      // NextAuth links a new identity to whoever is signed in. On this page
-      // that may be the last person to use this browser, so sign them out.
+      // Don't leave the last person to use this browser signed in if this
+      // sign-in is abandoned. The server ignores their session either way.
       await signOut({ redirect: false });
       await signIn("google", { callbackUrl });
     } catch {
@@ -120,9 +120,9 @@ export default function LoginPage() {
                 Continue with Google
               </Button>
               <p className="mt-2 text-center text-xs text-slate-500">
-                The first time you do this, Google replaces any password, other
-                linked sign-ins and saved AI provider settings on the account
-                with the same email.
+                If your account has a password or another linked sign-in, your
+                first Google sign-in with the same email replaces them and
+                removes saved AI provider settings.
               </p>
             </>
           )}

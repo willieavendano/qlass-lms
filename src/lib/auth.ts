@@ -17,6 +17,8 @@ import { decode, type JWT, type JWTDecodeParams } from "next-auth/jwt";
 
 declare module "next-auth" {
   interface Session {
+    /** See JWT.emailVerifiedAt; checked by withCurrentSession. */
+    emailVerifiedAt?: number;
     user: {
       id: string;
       email: string;
@@ -165,6 +167,7 @@ export const authOptions: NextAuthOptions = {
         session.user.id = token.id;
         session.user.systemRole = token.systemRole;
       }
+      session.emailVerifiedAt = token.emailVerifiedAt;
       return session;
     },
   },
@@ -217,10 +220,14 @@ export async function syncTokenWithDatabase(token: JWT): Promise<JWT> {
 }
 
 /**
- * Options for one request to the NextAuth route: linking has to know which
- * session, if any, the request was made with.
+ * Options for one request to the NextAuth route. Linking has to know which
+ * session, if any, the request was made with. A provider callback passes
+ * `linkTo`: a session for anyone else is ignored, so that a sign-in signs in
+ * the person at the provider instead of linking them to an open session.
  */
-export function authOptionsForRequest(): NextAuthOptions {
+export function authOptionsForRequest(
+  callback?: { linkTo: string | null }
+): NextAuthOptions {
   let session: JWT | null = null;
   return {
     ...authOptions,
@@ -229,7 +236,11 @@ export function authOptionsForRequest(): NextAuthOptions {
       linkAccount: (account: AdapterAccount) => linkSignInAccount(account, session),
     } as NextAuthOptions["adapter"],
     jwt: {
-      decode: async (params) => (session = await decodeActiveSession(params)),
+      decode: async (params) => {
+        const token = await decodeActiveSession(params);
+        session = callback && token?.id !== callback.linkTo ? null : token;
+        return session;
+      },
     },
   };
 }
