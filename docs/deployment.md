@@ -83,6 +83,35 @@ Set `CRON_SECRET` in the app environment and schedule the call once a day
 idempotent per day: it only emails unread notifications created since each
 user's last digest.
 
+## Google sign-in and existing accounts
+
+Registration does not verify email addresses, so an account's address is unproven until Google confirms it. The first time someone signs in with Google using a verified address that matches an existing account (or, as staff, connects that Google account for Classroom import), Qlass:
+
+- marks the address as verified and links the Google identity;
+- removes the account's password and other linked sign-ins and, if there were any, its saved AI provider settings;
+- signs out every earlier session; and
+- if anything was removed, writes an `AccountChange` row and notifies the account owner.
+
+Name, class memberships and posts are kept. Roster placeholders have nothing to remove and are simply claimed. Connecting a Google account with a *different* address (for Classroom import) changes none of this. A new Google identity whose address is not verified is refused.
+
+The Classroom connect button, for teachers and admins, is the only thing that links an identity to the account already signed in. It links Google identities only, and the account owner is notified. Every other Google sign-in, and every GitHub sign-in, ignores an open session.
+
+A second Google account that was connected only for Classroom import is removed too, and the notice says to connect Classroom again.
+
+**Review after a handover.** Whoever used the account earlier may have shaped what it can reach. Find handovers in `AccountChange` (rows where `actorId` equals `targetId`), then check the account's system role, its class memberships and class roles, and any co-teachers added to its classes.
+
+**Keep Google configured.** There is no password reset. If Google sign-in is later removed from an instance, handed-over users have no way in and no self-service recovery.
+
+Accounts linked to Google before this behaviour existed are handed over the next time they sign in with a verified Google account for the same address. To estimate how many are waiting, run this query. The result is an upper bound: it also counts people who only connected a Google account with a different address.
+
+```sql
+SELECT count(*) FROM "User" u
+WHERE u."emailVerified" IS NULL
+  AND EXISTS (SELECT 1 FROM "Account" a WHERE a."userId" = u.id AND a.provider = 'google')
+  AND (u."passwordHash" IS NOT NULL
+    OR (SELECT count(*) FROM "Account" a WHERE a."userId" = u.id) > 1);
+```
+
 ## Production database policy
 
 Local prototyping can use:

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { SystemRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
-import { getClassroomClient, GoogleNotConnectedError } from "@/lib/google";
+import { GoogleNotConnectedError, openClassroom } from "@/lib/google";
 import { isDemoMode, listDemoCourses } from "@/lib/classroom-demo";
 
 /**
@@ -32,9 +32,9 @@ export async function GET() {
   if (isDemoMode()) {
     courses.push(...listDemoCourses());
   } else {
-    let classroom;
+    let connection;
     try {
-      classroom = await getClassroomClient(session.user.id);
+      connection = await openClassroom(session.user.id);
     } catch (e) {
       if (e instanceof GoogleNotConnectedError) {
         return NextResponse.json({ reason: e.reason }, { status: 409 });
@@ -45,7 +45,7 @@ export async function GET() {
     try {
       let pageToken: string | undefined;
       do {
-        const { data } = await classroom.courses.list({
+        const { data } = await connection.classroom.courses.list({
           teacherId: "me",
           courseStates: ["ACTIVE", "ARCHIVED"],
           pageSize: 100,
@@ -63,7 +63,10 @@ export async function GET() {
         }
         pageToken = data.nextPageToken ?? undefined;
       } while (pageToken);
-    } catch {
+    } catch (e) {
+      if (await connection.forgetRevokedGrant(e).catch(() => false)) {
+        return NextResponse.json({ reason: "not_connected" }, { status: 409 });
+      }
       return NextResponse.json(
         { error: "Failed to list Google Classroom courses" },
         { status: 502 }

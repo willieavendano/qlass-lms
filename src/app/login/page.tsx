@@ -1,9 +1,9 @@
 "use client";
 
-import { signIn } from "next-auth/react";
+import { getProviders, signIn, signOut } from "next-auth/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GraduationCap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,8 +21,33 @@ export default function LoginPage() {
   const params = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(
+    params.get("error")
+      ? "That sign-in was refused. Try the method you used before, or ask your administrator."
+      : ""
+  );
   const [loading, setLoading] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const callbackUrl = params.get("callbackUrl") ?? "/dashboard";
+
+  useEffect(() => {
+    getProviders()
+      .then((providers) => setGoogleEnabled(Boolean(providers?.google)))
+      .catch(() => {});
+  }, []);
+
+  async function continueWithGoogle() {
+    setLoading(true);
+    try {
+      // Don't leave the last person to use this browser signed in if this
+      // sign-in is abandoned. The server ignores their session either way.
+      await signOut({ redirect: false });
+      await signIn("google", { callbackUrl });
+    } catch {
+      setError("Could not start Google sign-in. Try again.");
+      setLoading(false);
+    }
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -38,7 +63,7 @@ export default function LoginPage() {
       setError("Invalid email or password");
       return;
     }
-    router.push(params.get("callbackUrl") ?? "/dashboard");
+    router.push(callbackUrl);
   }
 
   return (
@@ -84,6 +109,23 @@ export default function LoginPage() {
               {loading ? "Signing in…" : "Sign in"}
             </Button>
           </form>
+          {googleEnabled && (
+            <>
+              <Button
+                variant="outline"
+                className="mt-3 w-full"
+                disabled={loading}
+                onClick={continueWithGoogle}
+              >
+                Continue with Google
+              </Button>
+              <p className="mt-2 text-center text-xs text-slate-500">
+                If your account has a password or another linked sign-in, your
+                first Google sign-in with the same email replaces them and
+                removes saved AI provider settings.
+              </p>
+            </>
+          )}
           <p className="mt-4 text-center text-sm text-slate-600 dark:text-slate-400">
             No account?{" "}
             <Link href="/register" className="text-teal-700 hover:underline dark:text-teal-400">

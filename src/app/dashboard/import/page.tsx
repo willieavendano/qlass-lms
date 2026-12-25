@@ -172,6 +172,12 @@ export default function ImportPage() {
               courses, rosters, coursework, and attachments. You&apos;ll be asked
               to grant read-only access.
             </p>
+            <p className="text-sm text-slate-500">
+              If your Qlass account has a password or another linked sign-in,
+              connecting a Google account with the same email for the first time
+              replaces them and removes saved AI provider settings. You will
+              then sign in with Google.
+            </p>
             <Button onClick={connect}>
               <Download className="h-4 w-4" aria-hidden />
               Connect Google Classroom
